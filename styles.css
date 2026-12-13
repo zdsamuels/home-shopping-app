@@ -662,3 +662,84 @@ form .primary-button:last-child {
         scroll-behavior: auto !important;
     }
 }
+
+/* SHOPPING LIST TOGGLE */
+
+.shopping-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+
+    background: var(--surface);
+    color: var(--text-secondary);
+
+    border: 1px solid var(--border);
+    border-radius: 10px;
+
+    padding: 8px;
+    cursor: pointer;
+}
+
+.shopping-toggle.active {
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
+}
+
+.shopping-toggle:active {
+    transform: scale(0.95);
+}
+
+/* DARK MODE */
+
+@media (prefers-color-scheme: dark) {
+
+    .shopping-toggle.active {
+        color: #15251b;
+    }
+
+}
+
+/* INVENTORY FILTERS */
+
+.inventory-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+
+    padding: 14px;
+    margin-bottom: 18px;
+}
+
+.inventory-filters label {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    margin: 0;
+    color: var(--text-secondary);
+}
+
+.inventory-filters select {
+    grid-column: 1 / -1;
+    margin: 0;
+    min-height: 44px;
+    padding: 8px 12px;
+}
+
+#clear-inventory-filters {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+}
+
+#inventory-result-count {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    margin: 0;
+}

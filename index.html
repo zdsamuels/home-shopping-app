@@ -177,7 +177,54 @@
                    id="inventory-search"
                    placeholder="Search inventory...">
 
-            <div id="inventory-list"></div>
+
+<!-- INVENTORY FILTERS -->
+
+<div class="inventory-filters">
+
+    <label for="inventory-location-filter">
+        Storage location
+    </label>
+
+    <select id="inventory-location-filter">
+        <option value="all">All locations</option>
+    </select>
+
+    <label for="inventory-status-filter">
+        Inventory status
+    </label>
+
+    <select id="inventory-status-filter">
+        <option value="all">All statuses</option>
+        <option value="good">Good</option>
+        <option value="low">Low</option>
+        <option value="out">Out</option>
+        <option value="unknown">Unknown</option>
+    </select>
+
+    <label for="inventory-sort">
+        Sort by
+    </label>
+
+    <select id="inventory-sort">
+        <option value="name">Alphabetical</option>
+        <option value="location">Storage location</option>
+        <option value="status">Restocking priority</option>
+    </select>
+
+    <button type="button"
+            class="secondary-button"
+            id="clear-inventory-filters">
+        Clear Filters
+    </button>
+
+    <p id="inventory-result-count"
+       class="muted"
+       aria-live="polite"></p>
+
+</div>
+
+<div id="inventory-list"></div>
 
         </section>
 

@@ -379,27 +379,126 @@ function renderHome() {
 // INVENTORY
 // ========================================
 
-function renderInventory() {
 
-    const container =
-        document.getElementById("inventory-list");
+function getFilteredInventoryItems() {
+
+    const locationFilter =
+        document.getElementById("inventory-location-filter");
+
+    const statusFilter =
+        document.getElementById("inventory-status-filter").value;
+
+    const sortMethod =
+        document.getElementById("inventory-sort").value;
 
     const search =
         document.getElementById("inventory-search")
             .value.trim().toLowerCase();
 
+    const previousLocation = locationFilter.value;
+
+    const locations = [...new Set(
+        appItems.map(item =>
+            (item.storage || "").trim()
+        ).filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b));
+
+    locationFilter.innerHTML = `
+        <option value="all">All locations</option>
+        ${locations.map(location => `
+            <option value="${escapeHTML(location)}">
+                ${escapeHTML(location)}
+            </option>
+        `).join("")}
+        <option value="unassigned">Unassigned</option>
+    `;
+
+    locationFilter.value =
+        locations.includes(previousLocation)
+        || previousLocation === "unassigned"
+            ? previousLocation
+            : "all";
+
+    const selectedLocation = locationFilter.value;
+
     const items = sortItems(appItems).filter(item => {
+
+        const storage = (item.storage || "").trim();
+
+        const status =
+            inventoryFor(item.id)?.status || "unknown";
 
         const searchable = [
             item.name,
             item.category,
-            item.storage,
+            storage,
             aisleFor(item)
         ].join(" ").toLowerCase();
 
-        return searchable.includes(search);
+        const matchesSearch =
+            searchable.includes(search);
+
+        const matchesLocation =
+            selectedLocation === "all"
+            || (selectedLocation === "unassigned" && !storage)
+            || storage === selectedLocation;
+
+        const matchesStatus =
+            statusFilter === "all"
+            || status === statusFilter;
+
+        return matchesSearch
+            && matchesLocation
+            && matchesStatus;
 
     });
+
+    if (sortMethod === "location") {
+
+        items.sort((a, b) =>
+            (a.storage || "").localeCompare(b.storage || "")
+            || a.name.localeCompare(b.name)
+        );
+
+    }
+
+    if (sortMethod === "status") {
+
+        const priority = {
+            out: 0,
+            low: 1,
+            unknown: 2,
+            good: 3
+        };
+
+        items.sort((a, b) => {
+
+            const aStatus =
+                inventoryFor(a.id)?.status || "unknown";
+
+            const bStatus =
+                inventoryFor(b.id)?.status || "unknown";
+
+            return priority[aStatus] - priority[bStatus]
+                || a.name.localeCompare(b.name);
+
+        });
+
+    }
+
+    document.getElementById("inventory-result-count")
+        .textContent = `Showing ${items.length} of ${appItems.length} items`;
+
+    return items;
+
+}
+
+function renderInventory() {
+
+    const container =
+        document.getElementById("inventory-list");
+
+const items = getFilteredInventoryItems();
 
     if (!items.length) {
 
@@ -420,6 +519,10 @@ function renderInventory() {
         const status =
             inventory?.status || "unknown";
 
+        const onShoppingList = appShoppingList.some(
+            entry => entry.itemId === item.id
+        );
+
         return `
             <div class="item-row">
 
@@ -435,6 +538,48 @@ function renderInventory() {
                     </div>
 
                 </div>
+
+                <button
+                    class="shopping-toggle
+                        ${onShoppingList ? "active" : ""}"
+                    data-action="toggle-shopping"
+                    data-id="${escapeHTML(item.id)}"
+                    aria-pressed="${onShoppingList}"
+                    aria-label="${onShoppingList
+                        ? "Remove from shopping list"
+                        : "Add to shopping list"}:
+                        ${escapeHTML(item.name)}"
+                    title="${onShoppingList
+                        ? "Remove from shopping list"
+                        : "Add to shopping list"}">
+
+                    <svg width="24" height="24"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true">
+
+                        <rect x="3" y="3"
+                            width="5" height="5" rx="1"/>
+                        <rect x="3" y="9.5"
+                            width="5" height="5" rx="1"/>
+                        <rect x="3" y="16"
+                            width="5" height="5" rx="1"/>
+
+                        <path d="M11 5.5H21"/>
+                        <path d="M11 12H21"/>
+                        <path d="M11 18.5H21"/>
+
+                        ${onShoppingList
+                            ? '<path d="M4 5L5.5 6.5L9 2"/>'
+                            : ""}
+
+                    </svg>
+
+                </button>
 
                 <div class="status-controls">
 
@@ -469,6 +614,7 @@ function renderInventory() {
     }).join("");
 
 }
+
 
 
 // ========================================
@@ -1168,13 +1314,39 @@ function setupActions() {
                         break;
 
 
-                    case "add-shopping":
 
-                        await addToShoppingList(id);
+case "toggle-shopping": {
 
-                        alert("Added to shopping list.");
+    const existing = appShoppingList.find(
+        entry => entry.itemId === id
+    );
 
-                        break;
+    if (existing) {
+
+        await deleteRecord(
+            "shoppingList",
+            existing.id
+        );
+
+    } else {
+
+        await addToShoppingList(id);
+
+    }
+
+    break;
+
+}
+
+
+case "add-shopping":
+
+    await addToShoppingList(id);
+
+    alert("Added to shopping list.");
+
+    break;
+
 
 
                     case "remove-shopping":
@@ -1451,11 +1623,45 @@ async function initializeApp() {
             updateConnectionStatus
         );
 
-        document.getElementById("inventory-search")
-            .addEventListener("input", renderInventory);
 
-        document.getElementById("item-search")
-            .addEventListener("input", renderItems);
+document.getElementById("inventory-search")
+    .addEventListener("input", renderInventory);
+
+/* INVENTORY FILTER EVENTS */
+
+[
+    "inventory-location-filter",
+    "inventory-status-filter",
+    "inventory-sort"
+].forEach(id => {
+
+    document.getElementById(id)
+        .addEventListener("change", renderInventory);
+
+});
+
+document.getElementById("clear-inventory-filters")
+    .addEventListener("click", () => {
+
+        document.getElementById("inventory-search")
+            .value = "";
+
+        document.getElementById("inventory-location-filter")
+            .value = "all";
+
+        document.getElementById("inventory-status-filter")
+            .value = "all";
+
+        document.getElementById("inventory-sort")
+            .value = "name";
+
+        renderInventory();
+
+    });
+
+document.getElementById("item-search")
+    .addEventListener("input", renderItems);
+
 
         document.getElementById("add-item-form")
             .addEventListener("submit", async event => {
