@@ -1,0 +1,862 @@
+
+// ========================================
+// HOME SHOPPING APP
+// Offline Database Manager
+// Version 0.1
+// ========================================
+
+const DB_NAME = "HomeShoppingApp";
+const DB_VERSION = 1;
+
+let db = null;
+
+
+// ========================================
+// OPEN DATABASE
+// ========================================
+
+function openDatabase() {
+
+    return new Promise((resolve, reject) => {
+
+        const request = indexedDB.open(
+            DB_NAME,
+            DB_VERSION
+        );
+
+        request.onupgradeneeded = (event) => {
+
+            const database = event.target.result;
+
+            const stores = [
+                "items",
+                "stores",
+                "inventory",
+                "shoppingList",
+                "recipes",
+                "leftovers",
+                "settings",
+                "storageLocations",
+                "purchaseHistory",
+                "inventoryHistory",
+                "equipment",
+                "householdTasks",
+                "calendarEvents",
+                "pendingSyncChanges"
+            ];
+
+            stores.forEach(storeName => {
+
+                if (!database.objectStoreNames.contains(storeName)) {
+
+                    database.createObjectStore(
+                        storeName,
+                        { keyPath: "id" }
+                    );
+
+                }
+
+            });
+
+        };
+
+        request.onsuccess = () => {
+
+            db = request.result;
+
+            db.onversionchange = () => {
+                db.close();
+                db = null;
+            };
+
+            resolve(db);
+
+        };
+
+        request.onerror = () => {
+            reject(request.error);
+        };
+
+        request.onblocked = () => {
+            console.warn(
+                "Database update blocked by another open app window."
+            );
+        };
+
+    });
+
+}
+
+
+// ========================================
+// GENERATE UNIQUE ID
+// ========================================
+
+function createId() {
+
+    if (globalThis.crypto?.randomUUID) {
+        return crypto.randomUUID();
+    }
+
+    return Date.now().toString(36) +
+        "-" +
+        Math.random().toString(36).slice(2);
+
+}
+
+
+// ========================================
+// GET ALL RECORDS
+// ========================================
+
+function getAllRecords(storeName) {
+
+    return new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            storeName,
+            "readonly"
+        );
+
+        const store = transaction.objectStore(storeName);
+        const request = store.getAll();
+
+        request.onsuccess = () => {
+            resolve(request.result);
+        };
+
+        request.onerror = () => {
+            reject(request.error);
+        };
+
+    });
+
+}
+
+
+// ========================================
+// GET ONE RECORD
+// ========================================
+
+function getRecord(storeName, id) {
+
+    return new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            storeName,
+            "readonly"
+        );
+
+        const store = transaction.objectStore(storeName);
+        const request = store.get(id);
+
+        request.onsuccess = () => {
+            resolve(request.result);
+        };
+
+        request.onerror = () => {
+            reject(request.error);
+        };
+
+    });
+
+}
+
+
+// ========================================
+// SAVE OR UPDATE RECORD
+// ========================================
+
+function saveRecord(storeName, record) {
+
+    return new Promise((resolve, reject) => {
+
+        const updatedRecord = {
+            ...record,
+            id: record.id || createId(),
+            updatedAt: new Date().toISOString()
+        };
+
+        const transaction = db.transaction(
+            storeName,
+            "readwrite"
+        );
+
+        const store = transaction.objectStore(storeName);
+
+        store.put(updatedRecord);
+
+        transaction.oncomplete = () => {
+            resolve(updatedRecord);
+        };
+
+        transaction.onerror = () => {
+            reject(transaction.error);
+        };
+
+        transaction.onabort = () => {
+            reject(transaction.error);
+        };
+
+    });
+
+}
+
+
+// ========================================
+// DELETE RECORD
+// ========================================
+
+function deleteRecord(storeName, id) {
+
+    return new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            storeName,
+            "readwrite"
+        );
+
+        const store = transaction.objectStore(storeName);
+
+        store.delete(id);
+
+        transaction.oncomplete = () => {
+            resolve(true);
+        };
+
+        transaction.onerror = () => {
+            reject(transaction.error);
+        };
+
+        transaction.onabort = () => {
+            reject(transaction.error);
+        };
+
+    });
+
+}
+
+
+// ========================================
+// NORMALIZE ITEM NAME
+// ========================================
+
+function normalizeItemName(name) {
+
+    return name.trim().toLowerCase();
+
+}
+
+
+// ========================================
+// FIND ITEM BY NAME
+// ========================================
+
+async function findItemByName(name) {
+
+    const items = await getAllRecords("items");
+    const normalizedName = normalizeItemName(name);
+
+    return items.find(item =>
+        normalizeItemName(item.name) === normalizedName
+    );
+
+}
+
+
+// ========================================
+// FIND INVENTORY FOR ITEM
+// ========================================
+
+async function getItemInventory(itemId) {
+
+    const inventory = await getAllRecords("inventory");
+
+    return inventory.find(record =>
+        record.itemId === itemId
+    );
+
+}
+
+
+// ========================================
+// UPDATE INVENTORY STATUS
+// ========================================
+
+async function setInventoryStatus(itemId, status) {
+
+    const validStatuses = [
+        "good",
+        "low",
+        "out",
+        "unknown"
+    ];
+
+    if (!validStatuses.includes(status)) {
+        throw new Error("Invalid inventory status.");
+    }
+
+    const existing = await getItemInventory(itemId);
+
+    return saveRecord("inventory", {
+
+        ...existing,
+
+        id: existing?.id || itemId,
+
+        itemId: itemId,
+
+        status: status,
+
+        lastChecked: new Date().toISOString()
+
+    });
+
+}
+
+
+// ========================================
+// IMPORT STARTING DATA
+// ========================================
+
+function seedDatabase() {
+
+    return new Promise((resolve, reject) => {
+
+        const storeNames = [
+            "items",
+            "stores",
+            "inventory",
+            "shoppingList",
+            "recipes",
+            "leftovers",
+            "settings",
+            "storageLocations",
+            "householdTasks"
+        ];
+
+        const transaction = db.transaction(
+            storeNames,
+            "readwrite"
+        );
+
+        const settingsStore =
+            transaction.objectStore("settings");
+
+        const checkRequest =
+            settingsStore.get("seed-complete");
+
+        checkRequest.onsuccess = () => {
+
+            // Never overwrite existing personal data.
+
+            if (checkRequest.result?.value === true) {
+                return;
+            }
+
+            try {
+
+                const now = new Date().toISOString();
+
+                const itemStore =
+                    transaction.objectStore("items");
+
+                const inventoryStore =
+                    transaction.objectStore("inventory");
+
+                const recipeStore =
+                    transaction.objectStore("recipes");
+
+                const locationStore =
+                    transaction.objectStore("storageLocations");
+
+                const storeStore =
+                    transaction.objectStore("stores");
+
+                const leftoverStore =
+                    transaction.objectStore("leftovers");
+
+                const taskStore =
+                    transaction.objectStore("householdTasks");
+
+
+                // IMPORT STORES
+
+                SEED_DATA.stores.forEach(store => {
+
+                    storeStore.put({
+                        ...store,
+                        createdAt: now
+                    });
+
+                });
+
+
+                // IMPORT STORAGE LOCATIONS
+
+                const locations = new Set(
+                    SEED_DATA.storageLocations
+                );
+
+                locations.forEach(name => {
+
+                    locationStore.put({
+                        id: createId(),
+                        name: name,
+                        createdAt: now
+                    });
+
+                });
+
+
+                // IMPORT ITEMS
+
+                const itemIds = new Map();
+
+                SEED_DATA.items.forEach(entry => {
+
+                    const [
+                        name,
+                        category,
+                        aisle,
+                        defaultStorage
+                    ] = entry;
+
+                    const itemId = createId();
+
+                    const storage =
+                        defaultStorage || "Other";
+
+                    const isConfirmed =
+                        SEED_DATA.confirmedInventory.includes(name);
+
+                    const aisleLocations = aisle
+                        ? aisle.split(",").map(value => value.trim())
+                        : [];
+
+                    itemStore.put({
+
+                        id: itemId,
+
+                        name: name,
+
+                        category: category,
+
+                        storage: storage,
+
+                        storeLocations: {
+                            [SEED_DATA.settings.defaultStoreId]:
+                                aisleLocations
+                        },
+
+                        notes: SEED_DATA.itemNotes[name] || "",
+
+                        trackInventory:
+                            category !== "Equipment",
+
+                        restock:
+                            category !== "Equipment" &&
+                            category !== "Homegrown",
+
+                        createdAt: now,
+
+                        updatedAt: now
+
+                    });
+
+                    inventoryStore.put({
+
+                        id: itemId,
+
+                        itemId: itemId,
+
+                        status: isConfirmed
+                            ? "good"
+                            : "unknown",
+
+                        purchaseDate: "",
+
+                        receivedDate: "",
+
+                        openedDate: "",
+
+                        expirationDate: "",
+
+                        source: isConfirmed
+                            ? "Existing inventory"
+                            : "",
+
+                        lastChecked: isConfirmed
+                            ? now
+                            : "",
+
+                        updatedAt: now
+
+                    });
+
+                    itemIds.set(
+                        normalizeItemName(name),
+                        itemId
+                    );
+
+                });
+
+
+                // IMPORT RECIPES
+
+                SEED_DATA.recipes.forEach(recipe => {
+
+                    const ingredients =
+                        recipe.ingredients.map(ingredient => ({
+
+                            ...ingredient,
+
+                            itemId: itemIds.get(
+                                normalizeItemName(ingredient.name)
+                            ) || null
+
+                        }));
+
+                    recipeStore.put({
+
+                        ...recipe,
+
+                        ingredients: ingredients,
+
+                        createdAt: now,
+
+                        updatedAt: now
+
+                    });
+
+                });
+
+
+                // IMPORT LEFTOVERS
+
+                SEED_DATA.leftovers.forEach(leftover => {
+
+                    leftoverStore.put({
+                        ...leftover,
+                        createdAt: now,
+                        updatedAt: now
+                    });
+
+                });
+
+
+                // IMPORT HOUSEHOLD TASKS
+
+                SEED_DATA.householdTasks.forEach(task => {
+
+                    taskStore.put({
+                        ...task,
+                        createdAt: now
+                    });
+
+                });
+
+
+                // IMPORT SETTINGS
+
+                Object.entries(SEED_DATA.settings)
+                    .forEach(([key, value]) => {
+
+                        settingsStore.put({
+                            id: key,
+                            value: value
+                        });
+
+                    });
+
+
+                // MARK INITIAL SETUP COMPLETE
+
+                settingsStore.put({
+
+                    id: "seed-complete",
+
+                    value: true,
+
+                    completedAt: now,
+
+                    seedVersion: SEED_DATA.version
+
+                });
+
+            } catch (error) {
+
+                console.error(error);
+
+                transaction.abort();
+
+            }
+
+        };
+
+        transaction.oncomplete = () => {
+            resolve(true);
+        };
+
+        transaction.onerror = () => {
+            reject(transaction.error);
+        };
+
+        transaction.onabort = () => {
+            reject(
+                transaction.error ||
+                new Error("Initial database setup failed.")
+            );
+        };
+
+    });
+
+}
+
+
+// ========================================
+// DATABASE INITIALIZATION
+// ========================================
+
+async function initializeDatabase() {
+
+    await openDatabase();
+
+    await seedDatabase();
+
+    console.log("Home Shopping database is ready.");
+
+    return true;
+
+}
+
+
+// ========================================
+// SETTINGS
+// ========================================
+
+async function getSetting(key) {
+
+    const record = await getRecord("settings", key);
+
+    return record?.value;
+
+}
+
+
+async function updateSetting(key, value) {
+
+    return saveRecord("settings", {
+        id: key,
+        value: value
+    });
+
+}
+
+
+// ========================================
+// DATABASE BACKUP
+// ========================================
+
+async function exportDatabase() {
+
+    const backup = {
+
+        app: "Home Shopping App",
+
+        databaseVersion: DB_VERSION,
+
+        exportedAt: new Date().toISOString(),
+
+        data: {}
+
+    };
+
+    const storeNames = Array.from(db.objectStoreNames);
+
+    for (const storeName of storeNames) {
+
+        backup.data[storeName] =
+            await getAllRecords(storeName);
+
+    }
+
+    return backup;
+
+}
+
+
+async function downloadDatabaseBackup() {
+
+    const backup = await exportDatabase();
+
+    const file = new Blob(
+
+        [JSON.stringify(backup, null, 2)],
+
+        { type: "application/json" }
+
+    );
+
+    const url = URL.createObjectURL(file);
+
+    const link = document.createElement("a");
+
+    const date = new Date().toISOString().slice(0, 10);
+
+    link.href = url;
+
+    link.download = `home-shopping-backup-${date}.json`;
+
+    document.body.appendChild(link);
+
+    link.click();
+
+    link.remove();
+
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 1000);
+
+}
+
+
+// ========================================
+// RESTORE DATABASE FROM BACKUP
+// ========================================
+
+async function restoreDatabaseBackup(backup) {
+
+    // Validate the backup before changing anything.
+
+    if (
+        !backup ||
+        backup.app !== "Home Shopping App" ||
+        backup.databaseVersion !== DB_VERSION ||
+        !backup.data ||
+        typeof backup.data !== "object"
+    ) {
+        throw new Error(
+            "Invalid or incompatible backup file."
+        );
+    }
+
+    const storeNames = Array.from(db.objectStoreNames);
+
+    for (const storeName of storeNames) {
+
+        const records = backup.data[storeName];
+
+        if (!Array.isArray(records)) {
+            throw new Error(
+                `Missing backup collection: ${storeName}`
+            );
+        }
+
+        const ids = new Set();
+
+        for (const record of records) {
+
+            if (
+                !record ||
+                typeof record.id !== "string" ||
+                !record.id.trim()
+            ) {
+                throw new Error(
+                    `Invalid record in ${storeName}`
+                );
+            }
+
+            if (ids.has(record.id)) {
+                throw new Error(
+                    `Duplicate record in ${storeName}`
+                );
+            }
+
+            ids.add(record.id);
+
+        }
+
+    }
+
+    const seedComplete = backup.data.settings.some(
+        record =>
+            record.id === "seed-complete" &&
+            record.value === true
+    );
+
+    if (!seedComplete) {
+        throw new Error(
+            "Backup initialization data is missing."
+        );
+    }
+
+    const defaultStore = backup.data.settings.find(
+        record => record.id === "defaultStoreId"
+    );
+
+    if (
+        !defaultStore ||
+        !backup.data.stores.some(
+            store => store.id === defaultStore.value
+        )
+    ) {
+        throw new Error(
+            "Backup store configuration is invalid."
+        );
+    }
+
+    // Restore everything in one transaction.
+    // If anything fails, the transaction rolls back.
+
+    return new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            storeNames,
+            "readwrite"
+        );
+
+        transaction.oncomplete = () => {
+            resolve(true);
+        };
+
+        transaction.onerror = () => {
+            reject(
+                transaction.error ||
+                new Error("Restore failed.")
+            );
+        };
+
+        transaction.onabort = () => {
+            reject(
+                transaction.error ||
+                new Error("Restore cancelled.")
+            );
+        };
+
+        try {
+
+            for (const storeName of storeNames) {
+
+                const store =
+                    transaction.objectStore(storeName);
+
+                store.clear();
+
+                for (
+                    const record of backup.data[storeName]
+                ) {
+                    store.put(record);
+                }
+
+            }
+
+        } catch (error) {
+
+            transaction.abort();
+
+        }
+
+    });
+
+}

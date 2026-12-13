@@ -1,0 +1,1682 @@
+
+// ========================================
+// HOME SHOPPING APP
+// Application Controller
+// Version 0.1
+// ========================================
+
+let appItems = [];
+let appInventory = [];
+let appShoppingList = [];
+let appRecipes = [];
+let appLeftovers = [];
+let appStore = null;
+
+let activeScreen = "home";
+
+
+// ========================================
+// UTILITIES
+// ========================================
+
+function escapeHTML(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+
+function localDate() {
+
+    const date = new Date();
+
+    return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, "0"),
+        String(date.getDate()).padStart(2, "0")
+    ].join("-");
+
+}
+
+
+function formatDate(value) {
+
+    if (!value) return "Unknown";
+
+    const date = new Date(value + "T12:00:00");
+
+    return date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric"
+    });
+
+}
+
+
+function statusLabel(status) {
+
+    return {
+        good: "Good",
+        low: "Low",
+        out: "Out",
+        unknown: "Not checked"
+    }[status] || "Not checked";
+
+}
+
+
+function inventoryFor(itemId) {
+
+    return appInventory.find(
+        record => record.itemId === itemId
+    );
+
+}
+
+
+function itemFor(itemId) {
+
+    return appItems.find(
+        item => item.id === itemId
+    );
+
+}
+
+
+function aisleFor(item) {
+
+    if (!item || !appStore) return "Unassigned";
+
+    return item.storeLocations?.[appStore.id]
+        ?.join(", ") || "Unassigned";
+
+}
+
+
+function sortItems(items) {
+
+    return [...items].sort(
+        (a, b) => a.name.localeCompare(b.name)
+    );
+
+}
+
+
+// ========================================
+// LOAD APPLICATION DATA
+// ========================================
+
+async function refreshData() {
+
+    [
+        appItems,
+        appInventory,
+        appShoppingList,
+        appRecipes,
+        appLeftovers
+    ] = await Promise.all([
+
+        getAllRecords("items"),
+        getAllRecords("inventory"),
+        getAllRecords("shoppingList"),
+        getAllRecords("recipes"),
+        getAllRecords("leftovers")
+
+    ]);
+
+    const storeId = await getSetting("defaultStoreId");
+
+    appStore = await getRecord("stores", storeId);
+
+}
+
+
+
+async function refreshApp() {
+
+    await refreshData();
+
+    // Load personalized settings.
+
+    const userName = await getSetting("userName");
+
+    const welcomeMessage =
+        document.getElementById("welcome-message");
+
+    if (welcomeMessage) {
+
+        welcomeMessage.textContent = userName
+            ? `Welcome, ${userName}!`
+            : "Welcome!";
+
+    }
+
+    // Load the selected grocery store.
+
+    const storeName = appStore
+        ? [appStore.name, appStore.location]
+            .filter(Boolean)
+            .join(" — ")
+        : "My Store";
+
+    const storeLocation = appStore
+        ? [
+            appStore.city,
+            [appStore.state, appStore.zip]
+                .filter(Boolean)
+                .join(" ")
+        ].filter(Boolean).join(", ")
+        : "";
+
+    const homeStoreName =
+        document.getElementById("home-store-name");
+
+    const homeStoreLocation =
+        document.getElementById("home-store-location");
+
+    const shoppingStoreName =
+        document.getElementById("shopping-store-name");
+
+    if (homeStoreName) {
+        homeStoreName.textContent = storeName;
+    }
+
+    if (homeStoreLocation) {
+        homeStoreLocation.textContent = storeLocation;
+    }
+
+    if (shoppingStoreName) {
+        shoppingStoreName.textContent = storeName;
+    }
+
+    // Refresh all application screens.
+
+    renderHome();
+    renderInventory();
+    renderShoppingList();
+    renderItems();
+    renderRecipes();
+
+}
+
+
+
+// ========================================
+// NAVIGATION
+// ========================================
+
+function showScreen(name) {
+
+    const destination =
+        document.getElementById(`${name}-screen`);
+
+    if (!destination) return;
+
+    activeScreen = name;
+
+    document.querySelectorAll(".screen")
+        .forEach(screen => {
+            screen.hidden = true;
+        });
+
+    destination.hidden = false;
+
+    document.querySelectorAll(".bottom-nav button")
+        .forEach(button => {
+
+            if (button.dataset.screen === name) {
+
+                button.setAttribute(
+                    "aria-current",
+                    "page"
+                );
+
+            } else {
+
+                button.removeAttribute("aria-current");
+
+            }
+
+        });
+
+    window.scrollTo(0, 0);
+
+}
+
+
+function setupNavigation() {
+
+    document.addEventListener("click", event => {
+
+        const button =
+            event.target.closest("[data-screen]");
+
+        if (button) {
+            showScreen(button.dataset.screen);
+        }
+
+    });
+
+}
+
+
+// ========================================
+// CONNECTION STATUS
+// ========================================
+
+function updateConnectionStatus() {
+
+    const element =
+        document.getElementById("connection-status");
+
+    if (navigator.onLine) {
+
+        element.textContent = "Online • Local storage";
+        element.className = "online";
+
+    } else {
+
+        element.textContent = "Offline • Local storage";
+        element.className = "offline";
+
+    }
+
+}
+
+
+// ========================================
+// HOME SCREEN
+// ========================================
+
+function renderHome() {
+
+    document.getElementById("current-date")
+        .textContent =
+        new Date().toLocaleDateString("en-US", {
+            weekday: "long",
+            month: "long",
+            day: "numeric"
+        });
+
+    const container =
+        document.getElementById("freshness-suggestions");
+
+    const leftovers = appLeftovers.filter(
+        item => item.status !== "out"
+    );
+
+    const today = localDate();
+
+    if (!leftovers.length) {
+
+        container.innerHTML = `
+            <p class="muted">
+                No active leftovers.
+            </p>
+        `;
+
+        return;
+
+    }
+
+    const sorted = [...leftovers].sort(
+        (a, b) =>
+            (a.useByDate || "9999")
+                .localeCompare(b.useByDate || "9999")
+    );
+
+    container.innerHTML = sorted.map(item => {
+
+        const expired =
+            item.useByDate &&
+            item.useByDate < today;
+
+        return `
+            <div class="freshness-card
+                ${expired ? "danger" : "warning"}">
+
+                <strong>
+                    ${escapeHTML(item.name)}
+                </strong>
+
+                <p>
+                    ${escapeHTML(item.quantity)}
+                    ${escapeHTML(item.unit)}
+                    · ${escapeHTML(item.storage)}
+                </p>
+
+                <p>
+                    Prepared:
+                    ${formatDate(item.receivedDate)}
+                </p>
+
+                <p>
+                    ${expired
+                        ? "Past suggested use date. Do not assume safe."
+                        : "Suggested use by: " +
+                          formatDate(item.useByDate)}
+                </p>
+
+                <button
+                    class="secondary-button"
+                    data-action="finish-leftover"
+                    data-id="${escapeHTML(item.id)}">
+                    Finished / Discarded
+                </button>
+
+            </div>
+        `;
+
+    }).join("");
+
+}
+
+
+// ========================================
+// INVENTORY
+// ========================================
+
+function renderInventory() {
+
+    const container =
+        document.getElementById("inventory-list");
+
+    const search =
+        document.getElementById("inventory-search")
+            .value.trim().toLowerCase();
+
+    const items = sortItems(appItems).filter(item => {
+
+        const searchable = [
+            item.name,
+            item.category,
+            item.storage,
+            aisleFor(item)
+        ].join(" ").toLowerCase();
+
+        return searchable.includes(search);
+
+    });
+
+    if (!items.length) {
+
+        container.innerHTML = `
+            <p class="empty-state">
+                No matching inventory items.
+            </p>
+        `;
+
+        return;
+
+    }
+
+    container.innerHTML = items.map(item => {
+
+        const inventory = inventoryFor(item.id);
+
+        const status =
+            inventory?.status || "unknown";
+
+        return `
+            <div class="item-row">
+
+                <div class="item-details">
+
+                    <div class="item-name">
+                        ${escapeHTML(item.name)}
+                    </div>
+
+                    <div class="item-meta">
+                        ${escapeHTML(item.storage)}
+                        · ${escapeHTML(aisleFor(item))}
+                    </div>
+
+                </div>
+
+                <div class="status-controls">
+
+                    ${["good", "low", "out", "unknown"]
+                        .map(value => `
+
+                        <button
+                            class="status-button ${value}
+                                ${status === value
+                                    ? "active"
+                                    : ""}"
+                            data-action="inventory-status"
+                            data-id="${escapeHTML(item.id)}"
+                            data-status="${value}"
+                            aria-pressed="${status === value}"
+                            aria-label="${escapeHTML(item.name)}:
+                                ${statusLabel(value)}">
+
+                            ${value === "unknown"
+                                ? "?"
+                                : statusLabel(value)}
+
+                        </button>
+
+                    `).join("")}
+
+                </div>
+
+            </div>
+        `;
+
+    }).join("");
+
+}
+
+
+// ========================================
+// SHOPPING LIST
+// ========================================
+
+async function addToShoppingList(itemId) {
+
+    const existing = appShoppingList.find(
+        entry => entry.itemId === itemId
+    );
+
+    if (existing) {
+
+        if (existing.checked) {
+
+            await saveRecord("shoppingList", {
+                ...existing,
+                checked: false
+            });
+
+        }
+
+        return;
+
+    }
+
+    await saveRecord("shoppingList", {
+
+        itemId: itemId,
+        quantity: 1,
+        checked: false,
+        addedDate: localDate()
+
+    });
+
+}
+
+
+function aisleSortValue(aisle) {
+
+    const order = appStore?.aisleOrder || [];
+
+    const index = order.indexOf(aisle);
+
+    return index === -1 ? 999 : index;
+
+}
+
+
+function renderShoppingList() {
+
+    const container =
+        document.getElementById("shopping-list");
+
+    if (!appShoppingList.length) {
+
+        container.innerHTML = `
+            <p class="empty-state">
+                Your shopping list is empty.
+            </p>
+        `;
+
+        return;
+
+    }
+
+    const groups = {};
+
+    appShoppingList.forEach(entry => {
+
+        const item = itemFor(entry.itemId);
+
+        if (!item) return;
+
+        const aisle =
+            item.storeLocations?.[appStore?.id]?.[0]
+            || "Unassigned";
+
+        if (!groups[aisle]) {
+            groups[aisle] = [];
+        }
+
+        groups[aisle].push({ entry, item });
+
+    });
+
+    const aisles = Object.keys(groups).sort(
+        (a, b) =>
+            aisleSortValue(a) - aisleSortValue(b) ||
+            a.localeCompare(b, undefined, {
+                numeric: true
+            })
+    );
+
+    const checkedCount = appShoppingList.filter(
+        entry => entry.checked
+    ).length;
+
+    let html = `
+        <p class="muted">
+            ${checkedCount} of
+            ${appShoppingList.length} items checked
+        </p>
+    `;
+
+    aisles.forEach(aisle => {
+
+        html += `
+            <section class="aisle-group">
+
+                <h3 class="aisle-heading">
+                    ${/^\d+$/.test(aisle)
+                        ? "Aisle " + aisle
+                        : escapeHTML(aisle)}
+                </h3>
+        `;
+
+        const entries = groups[aisle].sort(
+            (a, b) =>
+                a.item.name.localeCompare(b.item.name)
+        );
+
+        entries.forEach(({ entry, item }) => {
+
+            html += `
+                <div class="shopping-item
+                    ${entry.checked ? "checked" : ""}">
+
+                    <input
+                        type="checkbox"
+                        id="shop-${escapeHTML(entry.id)}"
+                        data-action="check-shopping"
+                        data-id="${escapeHTML(entry.id)}"
+                        ${entry.checked ? "checked" : ""}>
+
+                    <label
+                        for="shop-${escapeHTML(entry.id)}">
+
+                        ${escapeHTML(item.name)}
+
+                        ${entry.quantity > 1
+                            ? " × " + entry.quantity
+                            : ""}
+
+                    </label>
+
+                    <button
+                        class="secondary-button"
+                        data-action="remove-shopping"
+                        data-id="${escapeHTML(entry.id)}"
+                        aria-label="Remove
+                            ${escapeHTML(item.name)}">
+                        Remove
+                    </button>
+
+                </div>
+            `;
+
+        });
+
+        html += "</section>";
+
+    });
+
+    html += `
+        <button
+            class="primary-button"
+            data-action="finish-shopping"
+            ${checkedCount === 0 ? "disabled" : ""}>
+            Finish Shopping
+        </button>
+    `;
+
+    container.innerHTML = html;
+
+}
+
+
+// ========================================
+// FINISH SHOPPING
+// ========================================
+
+async function finishShopping() {
+
+    const purchased = appShoppingList.filter(
+        entry => entry.checked
+    );
+
+    if (!purchased.length) return;
+
+    const confirmed = confirm(
+        `Confirm purchase of ${purchased.length} items?`
+    );
+
+    if (!confirmed) return;
+
+    const today = localDate();
+
+    await new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            ["inventory", "purchaseHistory", "shoppingList"],
+            "readwrite"
+        );
+
+        try {
+
+            purchased.forEach(entry => {
+
+                const item = itemFor(entry.itemId);
+
+                if (!item) return;
+
+                if (item.trackInventory !== false) {
+
+                    const previous =
+                        inventoryFor(item.id);
+
+                    transaction.objectStore("inventory")
+                        .put({
+                            ...previous,
+                            id: previous?.id || item.id,
+                            itemId: item.id,
+                            status: "good",
+                            purchaseDate: today,
+                            receivedDate: today,
+                            openedDate: "",
+                            expirationDate: "",
+                            source: "Purchased",
+                            lastChecked:
+                                new Date().toISOString()
+                        });
+
+                }
+
+                transaction.objectStore("purchaseHistory")
+                    .put({
+                        id: createId(),
+                        itemId: item.id,
+                        name: item.name,
+                        storeId: appStore.id,
+                        quantity: entry.quantity,
+                        purchaseDate: today
+                    });
+
+                transaction.objectStore("shoppingList")
+                    .delete(entry.id);
+
+            });
+
+        } catch (error) {
+
+            transaction.abort();
+
+        }
+
+        transaction.oncomplete = resolve;
+
+        transaction.onerror = () =>
+            reject(transaction.error);
+
+        transaction.onabort = () =>
+            reject(transaction.error ||
+                new Error("Purchase could not be saved."));
+
+    });
+
+    await refreshApp();
+
+    alert("Shopping trip saved!");
+
+}
+
+
+// ========================================
+// MASTER ITEM DIRECTORY
+// ========================================
+
+
+function renderItems() {
+
+    const container =
+        document.getElementById("item-list");
+
+    const search =
+        document.getElementById("item-search")
+            .value.trim().toLowerCase();
+
+    const items = sortItems(appItems).filter(item =>
+
+        [
+            item.name,
+            item.category,
+            item.storage,
+            aisleFor(item)
+        ].join(" ").toLowerCase().includes(search)
+
+    );
+
+    container.innerHTML = items.map(item => `
+
+        <div class="item-row">
+
+            <div class="item-details">
+
+                <div class="item-name">
+                    ${escapeHTML(item.name)}
+                </div>
+
+                <div class="item-meta">
+                    Store: ${escapeHTML(aisleFor(item))}
+                </div>
+
+                <div class="item-meta">
+                    Home: ${escapeHTML(item.storage)}
+                </div>
+
+            </div>
+
+            <button
+                class="secondary-button"
+                data-action="edit-item"
+                data-id="${escapeHTML(item.id)}">
+                Edit
+            </button>
+
+            <button
+                class="secondary-button"
+                data-action="add-shopping"
+                data-id="${escapeHTML(item.id)}">
+                + Shop
+            </button>
+
+            <button
+                class="danger-button"
+                data-action="delete-item"
+                data-id="${escapeHTML(item.id)}">
+                Delete
+            </button>
+
+        </div>
+
+    `).join("") || `
+        <p class="empty-state">
+            No matching items.
+        </p>
+    `;
+
+}
+
+
+// ========================================
+// EDIT EXISTING ITEM
+// ========================================
+
+
+
+// ========================================
+// EDIT EXISTING ITEM
+// ========================================
+
+async function editItem(itemId) {
+
+    const item = itemFor(itemId);
+
+    if (!item) return;
+
+    const name = prompt(
+        "Item name:",
+        item.name
+    );
+
+    if (name === null || !name.trim()) return;
+
+    const duplicate = await findItemByName(name);
+
+    if (duplicate && duplicate.id !== itemId) {
+
+        alert("An item with that name already exists.");
+        return;
+
+    }
+
+    const aisle = prompt(
+        "Aisle or store section. Separate multiple aisles with commas:",
+        item.storeLocations?.[appStore.id]
+            ?.join(", ") || ""
+    );
+
+    if (aisle === null) return;
+
+    const storage = prompt(
+        "Where do you keep this at home?",
+        item.storage || ""
+    );
+
+    if (storage === null) return;
+
+    const storageName = storage.trim() || "Other";
+
+    await saveRecord("items", {
+
+        ...item,
+
+        name: name.trim(),
+
+        storage: storageName,
+
+        storeLocations: {
+            ...item.storeLocations,
+            [appStore.id]: aisle
+                .split(",")
+                .map(value => value.trim())
+                .filter(Boolean)
+        }
+
+    });
+
+    const locations =
+        await getAllRecords("storageLocations");
+
+    if (!locations.some(
+        location =>
+            location.name.toLowerCase() ===
+            storageName.toLowerCase()
+    )) {
+
+        await saveRecord("storageLocations", {
+            name: storageName
+        });
+
+    }
+
+    await refreshApp();
+
+}
+
+
+// ========================================
+// QUICK ADD
+// ========================================
+
+async function handleQuickAdd(event) {
+
+    event.preventDefault();
+
+    const name =
+        document.getElementById("item-name")
+            .value.trim();
+
+    const aisle =
+        document.getElementById("item-aisle")
+            .value.trim();
+
+    const destination =
+        document.getElementById("add-destination")
+            .value;
+
+    if (!name) return;
+
+    let item = await findItemByName(name);
+
+    if (!item) {
+
+        item = await saveRecord("items", {
+
+            name: name,
+            category: "Uncategorized",
+            storage: "Other",
+            notes: "",
+            trackInventory: true,
+            restock: true,
+
+            storeLocations: {
+                [appStore.id]: aisle
+                    ? aisle.split(",")
+                        .map(value => value.trim())
+                        .filter(Boolean)
+                    : []
+            }
+
+        });
+
+        await saveRecord("inventory", {
+
+            id: item.id,
+            itemId: item.id,
+            status: "unknown"
+
+        });
+
+    } else if (aisle) {
+
+        item = await saveRecord("items", {
+
+            ...item,
+
+            storeLocations: {
+                ...item.storeLocations,
+                [appStore.id]: aisle
+                    .split(",")
+                    .map(value => value.trim())
+                    .filter(Boolean)
+            }
+
+        });
+
+    }
+
+    if (destination === "shopping") {
+
+        await addToShoppingList(item.id);
+
+    } else if (destination === "inventory") {
+
+        await setInventoryStatus(
+            item.id,
+            "good"
+        );
+
+    }
+
+    event.target.reset();
+
+    await refreshApp();
+
+    showScreen(
+        destination === "database"
+            ? "items"
+            : destination
+    );
+
+}
+
+
+// ========================================
+// RECIPES
+// ========================================
+
+function renderRecipes() {
+
+    const container =
+        document.getElementById("recipe-list");
+
+    if (!appRecipes.length) {
+
+        container.innerHTML = `
+            <p class="empty-state">
+                No saved recipes yet.
+            </p>
+        `;
+
+        return;
+
+    }
+
+    container.innerHTML = appRecipes.map(recipe => {
+
+        const ingredients =
+            recipe.ingredients || [];
+
+        return `
+
+            <article class="recipe-card">
+
+                <h3>
+                    ${escapeHTML(recipe.name)}
+                </h3>
+
+                <p class="muted">
+                    ${recipe.draft
+                        ? "Editable recipe template"
+                        : "Saved recipe"}
+                </p>
+
+                ${ingredients.map(ingredient => {
+
+                    const item =
+                        itemFor(ingredient.itemId);
+
+                    const inventory =
+                        inventoryFor(ingredient.itemId);
+
+                    const status =
+                        inventory?.status || "unknown";
+
+                    const statusClass = {
+                        good: "success-text",
+                        low: "warning-text",
+                        out: "danger-text"
+                    }[status] || "muted";
+
+                    return `
+
+                        <div class="recipe-ingredient">
+
+                            <div class="item-details">
+
+                                <div class="item-name">
+                                    ${escapeHTML(
+                                        item?.name ||
+                                        ingredient.name
+                                    )}
+                                </div>
+
+                                <div class="item-meta">
+                                    ${escapeHTML(
+                                        aisleFor(item)
+                                    )}
+
+                                    ${ingredient.optional
+                                        ? " · Optional"
+                                        : ""}
+                                </div>
+
+                            </div>
+
+                            <strong class="${statusClass}">
+                                ${statusLabel(status)}
+                            </strong>
+
+                            ${status !== "good" &&
+                                item &&
+                                item.restock !== false
+                                ? `
+
+                                <button
+                                    class="secondary-button"
+                                    data-action="add-shopping"
+                                    data-id="${escapeHTML(item.id)}">
+                                    + Shop
+                                </button>
+
+                            ` : ""}
+
+                        </div>
+
+                    `;
+
+                }).join("")}
+
+                <br>
+
+                <button
+                    class="primary-button"
+                    data-action="shop-recipe"
+                    data-id="${escapeHTML(recipe.id)}">
+                    Add Missing Ingredients
+                </button>
+
+                <p class="muted">
+                    Items marked Low or Not checked
+                    can be reviewed individually.
+                </p>
+
+            </article>
+
+        `;
+
+    }).join("");
+
+}
+
+
+// ========================================
+// ACTION HANDLER
+// ========================================
+
+function setupActions() {
+
+    document.addEventListener(
+        "click",
+        async event => {
+
+            const button =
+                event.target.closest("button[data-action]");
+
+            if (!button || button.disabled) return;
+
+            const action = button.dataset.action;
+            const id = button.dataset.id;
+
+            button.disabled = true;
+
+            try {
+
+                switch (action) {
+
+                    case "inventory-status":
+
+                        await setInventoryStatus(
+                            id,
+                            button.dataset.status
+                        );
+
+                        break;
+
+
+                    case "add-shopping":
+
+                        await addToShoppingList(id);
+
+                        alert("Added to shopping list.");
+
+                        break;
+
+
+                    case "remove-shopping":
+
+                        await deleteRecord(
+                            "shoppingList",
+                            id
+                        );
+
+                        break;
+
+case "delete-item": {
+
+    const item = itemFor(id);
+
+    if (!item) break;
+
+    const usedInRecipes = appRecipes.filter(recipe =>
+        recipe.ingredients.some(
+            ingredient => ingredient.itemId === id
+        )
+    );
+
+    if (usedInRecipes.length > 0) {
+        alert(
+            "This item is used in the following recipes:\n\n" +
+            usedInRecipes.map(recipe => recipe.name).join("\n") +
+            "\n\nDeletion is blocked to protect your recipes."
+        );
+        break;
+    }
+
+    const confirmed = confirm(
+        `Permanently delete "${item.name}"?\n\n` +
+        "This will remove it from your item database, " +
+        "inventory and shopping list."
+    );
+
+    if (!confirmed) break;
+
+    const purchases = await getAllRecords("purchaseHistory");
+    const inventory = await getAllRecords("inventory");
+    const shopping = await getAllRecords("shoppingList");
+
+    const relatedPurchases = purchases.filter(
+        entry => entry.itemId === id
+    );
+
+    const removeHistory = relatedPurchases.length > 0 &&
+        confirm(
+            "Would you also like to delete the purchase history " +
+            "for this item? Choose OK for accidental or test purchases."
+        );
+
+    await new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            [
+                "items",
+                "inventory",
+                "shoppingList",
+                "purchaseHistory"
+            ],
+            "readwrite"
+        );
+
+        inventory.filter(entry => entry.itemId === id)
+            .forEach(entry => {
+                transaction.objectStore("inventory")
+                    .delete(entry.id);
+            });
+
+        shopping.filter(entry => entry.itemId === id)
+            .forEach(entry => {
+                transaction.objectStore("shoppingList")
+                    .delete(entry.id);
+            });
+
+        if (removeHistory) {
+            relatedPurchases.forEach(entry => {
+                transaction.objectStore("purchaseHistory")
+                    .delete(entry.id);
+            });
+        }
+
+        transaction.objectStore("items").delete(id);
+
+        transaction.oncomplete = () => resolve();
+
+        transaction.onerror = () =>
+            reject(transaction.error);
+
+        transaction.onabort = () =>
+            reject(transaction.error ||
+                new Error("Deletion failed."));
+
+    });
+
+    break;
+}
+                    case "edit-item":
+
+                        await editItem(id);
+
+                        break;
+
+
+                    case "finish-shopping":
+
+                        await finishShopping();
+
+                        break;
+
+
+                    case "finish-leftover": {
+
+                        const leftover =
+                            appLeftovers.find(
+                                item => item.id === id
+                            );
+
+                        if (leftover && confirm(
+                            "Remove this leftover from active inventory?"
+                        )) {
+
+                            await saveRecord("leftovers", {
+                                ...leftover,
+                                status: "out"
+                            });
+
+                        }
+
+                        break;
+
+                    }
+
+
+                    case "shop-recipe": {
+
+                        const recipe =
+                            appRecipes.find(
+                                item => item.id === id
+                            );
+
+                        if (!recipe) break;
+
+                        const missing =
+                            recipe.ingredients.filter(
+                                ingredient => {
+
+                                    const item =
+                                        itemFor(
+                                            ingredient.itemId
+                                        );
+
+                                    return (
+                                        !ingredient.optional &&
+                                        item &&
+                                        item.restock !== false &&
+                                        inventoryFor(item.id)
+                                            ?.status === "out"
+                                    );
+
+                                }
+                            );
+
+                        for (const ingredient of missing) {
+
+                            await addToShoppingList(
+                                ingredient.itemId
+                            );
+
+                        }
+
+                        showScreen("shopping");
+
+                        break;
+
+                    }
+
+                }
+
+                await refreshApp();
+
+            } catch (error) {
+
+                console.error(error);
+
+                alert(
+                    "Something went wrong. " +
+                    "Your previous saved data should still be available."
+                );
+
+            } finally {
+
+                button.disabled = false;
+
+            }
+
+        }
+    );
+
+
+    document.addEventListener(
+        "change",
+        async event => {
+
+            const checkbox = event.target;
+
+            if (
+                checkbox.dataset.action !==
+                "check-shopping"
+            ) return;
+
+            const entry = appShoppingList.find(
+                item => item.id === checkbox.dataset.id
+            );
+
+            if (!entry) return;
+
+            try {
+
+                await saveRecord("shoppingList", {
+
+                    ...entry,
+
+                    checked: checkbox.checked
+
+                });
+
+                await refreshApp();
+
+            } catch (error) {
+
+                console.error(error);
+
+                checkbox.checked = entry.checked;
+
+                alert("Unable to save this change.");
+
+            }
+
+        }
+    );
+
+}
+
+
+// ========================================
+// START APPLICATION
+// ========================================
+
+async function initializeApp() {
+
+    try {
+
+        await initializeDatabase();
+
+        await refreshApp();
+
+        setupNavigation();
+
+        setupActions();
+
+        updateConnectionStatus();
+
+        window.addEventListener(
+            "online",
+            updateConnectionStatus
+        );
+
+        window.addEventListener(
+            "offline",
+            updateConnectionStatus
+        );
+
+        document.getElementById("inventory-search")
+            .addEventListener("input", renderInventory);
+
+        document.getElementById("item-search")
+            .addEventListener("input", renderItems);
+
+        document.getElementById("add-item-form")
+            .addEventListener("submit", async event => {
+
+                try {
+
+                    await handleQuickAdd(event);
+
+                } catch (error) {
+
+                    console.error(error);
+
+                    alert("Unable to save the item.");
+
+                }
+
+            });
+
+        showScreen("home");
+
+        console.log("Home Shopping App is ready.");
+
+    } catch (error) {
+
+        console.error(error);
+
+        document.getElementById("connection-status")
+            .textContent = "Database unavailable";
+
+        alert(
+            "The app could not start. " +
+            "Check that all project files are saved correctly."
+        );
+
+    }
+
+}
+
+
+document.addEventListener(
+    "DOMContentLoaded",
+    initializeApp
+);
+
+
+// ========================================
+// REGISTER OFFLINE SERVICE WORKER
+// ========================================
+
+if ("serviceWorker" in navigator) {
+
+    window.addEventListener("load", async () => {
+
+        try {
+
+            const registration =
+                await navigator.serviceWorker.register(
+                    "./service-worker.js",
+                    {
+                        updateViaCache: "none"
+                    }
+                );
+
+            await navigator.serviceWorker.ready;
+
+            console.log(
+                "Offline support registered.",
+                registration.scope
+            );
+
+        } catch (error) {
+
+            console.error(
+                "Offline support could not start:",
+                error
+            );
+
+        }
+
+    });
+
+}
+
+
+// ========================================
+// BACKUP AND RESTORE INTERFACE
+// ========================================
+
+document.addEventListener("DOMContentLoaded", () => {
+
+    const exportButton =
+        document.getElementById("export-backup");
+
+    const restoreButton =
+        document.getElementById("restore-backup");
+
+    const fileInput =
+        document.getElementById("import-backup-file");
+
+    const status =
+        document.getElementById("backup-status");
+
+
+    // DOWNLOAD BACKUP
+
+    exportButton.addEventListener("click", async () => {
+
+        exportButton.disabled = true;
+
+        status.className = "muted";
+        status.textContent = "Preparing your backup...";
+
+        try {
+
+            await downloadDatabaseBackup();
+
+            status.className = "success-text";
+
+            status.textContent =
+                "Backup download started. " +
+                "Keep the file somewhere safe.";
+
+        } catch (error) {
+
+            console.error(error);
+
+            status.className = "danger-text";
+
+            status.textContent =
+                "Unable to create backup: " +
+                error.message;
+
+        } finally {
+
+            exportButton.disabled = false;
+
+        }
+
+    });
+
+
+    // ENABLE RESTORE WHEN FILE IS SELECTED
+
+    fileInput.addEventListener("change", () => {
+
+        restoreButton.disabled =
+            fileInput.files.length === 0;
+
+        status.textContent = "";
+
+    });
+
+
+    // RESTORE BACKUP
+
+    restoreButton.addEventListener("click", async () => {
+
+        const file = fileInput.files[0];
+
+        if (!file) return;
+
+        const confirmed = confirm(
+
+            "Restore this backup?\n\n" +
+
+            "This will replace your current inventory, " +
+            "shopping lists, recipes and other app data.\n\n" +
+
+            "Make sure you have backed up your current " +
+            "data first."
+
+        );
+
+        if (!confirmed) return;
+
+        restoreButton.disabled = true;
+        exportButton.disabled = true;
+        fileInput.disabled = true;
+
+        status.className = "muted";
+
+        status.textContent = "Restoring your data...";
+
+        try {
+
+            const contents = await file.text();
+
+            const backup = JSON.parse(contents);
+
+            await restoreDatabaseBackup(backup);
+
+            await refreshApp();
+
+            fileInput.value = "";
+
+            status.className = "success-text";
+
+            status.textContent =
+                "Backup restored successfully!";
+
+        } catch (error) {
+
+            console.error(error);
+
+            status.className = "danger-text";
+
+            status.textContent =
+                "Unable to complete restore: " +
+                error.message;
+
+        } finally {
+
+            exportButton.disabled = false;
+
+            fileInput.disabled = false;
+
+            restoreButton.disabled =
+                fileInput.files.length === 0;
+
+        }
+
+    });
+
+});

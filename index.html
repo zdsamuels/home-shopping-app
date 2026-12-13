@@ -1,0 +1,402 @@
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <meta name="theme-color" content="#244c3d">
+
+    <title>Home Shopping</title>
+
+    <link rel="stylesheet" href="styles.css">
+
+    <link rel="manifest" href="manifest.json">
+
+    <meta name="apple-mobile-web-app-capable"
+          content="yes">
+
+    <meta name="apple-mobile-web-app-status-bar-style"
+          content="default">
+
+</head>
+
+<body>
+
+    <!-- APP HEADER -->
+
+    <header class="app-header">
+
+        <div>
+            <h1>Home Shopping</h1>
+            <p>Your home, organized.</p>
+        </div>
+
+        <span id="connection-status"
+              role="status"
+              aria-live="polite">
+            Checking connection...
+        </span>
+
+    </header>
+
+
+    <!-- MAIN CONTENT -->
+
+    <main id="app-content">
+
+
+        <!-- HOME SCREEN -->
+
+        <section id="home-screen" class="screen">
+
+            <h2 id="welcome-message">Welcome!</h2>
+
+            <p id="current-date"></p>
+
+            <section class="card">
+
+                <h3>Use It Up</h3>
+
+                <div id="freshness-suggestions">
+                    <p>No food freshness data yet.</p>
+                </div>
+
+            </section>
+
+            <div class="dashboard-grid">
+
+                <button class="dashboard-card"
+                        data-screen="shopping">
+
+                    <strong>Shopping List</strong>
+                    <span>See what you need</span>
+
+                </button>
+
+                <button class="dashboard-card"
+                        data-screen="inventory">
+
+                    <strong>My Inventory</strong>
+                    <span>See what you have</span>
+
+                </button>
+
+                <button class="dashboard-card"
+                        data-screen="recipes">
+
+                    <strong>My Recipes</strong>
+                    <span>Find something to make</span>
+
+                </button>
+
+                <button class="dashboard-card"
+                        data-screen="items">
+
+                    <strong>All Items</strong>
+                    <span>Manage items and aisles</span>
+
+                </button>
+
+            </div>
+
+            <button class="primary-button"
+                    data-screen="add">
+
+                + Quick Add
+
+            </button>
+
+            <section class="card">
+
+                <h3>My Store</h3>
+
+                <p id="home-store-name">
+                    My Store
+                </p>
+
+                <p id="home-store-location"></p>
+
+            </section>
+
+            <button class="secondary-button"
+                    data-screen="settings">
+
+                Settings
+
+            </button>
+
+        </section>
+
+
+        <!-- SHOPPING SCREEN -->
+
+        <section id="shopping-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>Shopping List</h2>
+
+            <p id="shopping-store-name">
+                My Store
+            </p>
+
+            <button class="primary-button"
+                    data-screen="add">
+
+                + Add Item
+
+            </button>
+
+            <div id="shopping-list">
+
+                <p>Your shopping list is empty.</p>
+
+            </div>
+
+        </section>
+
+
+        <!-- INVENTORY SCREEN -->
+
+        <section id="inventory-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>My Inventory</h2>
+
+            <label for="inventory-search">
+                Find an item
+            </label>
+
+            <input type="search"
+                   id="inventory-search"
+                   placeholder="Search inventory...">
+
+            <div id="inventory-list"></div>
+
+        </section>
+
+
+        <!-- RECIPES SCREEN -->
+
+        <section id="recipes-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>My Recipes</h2>
+
+            <div id="recipe-list">
+
+                <p>No saved recipes yet.</p>
+
+            </div>
+
+        </section>
+
+
+        <!-- ITEM DATABASE SCREEN -->
+
+        <section id="items-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>All Items</h2>
+
+            <label for="item-search">
+                Find an item
+            </label>
+
+            <input type="search"
+                   id="item-search"
+                   placeholder="Search items...">
+
+            <div id="item-list"></div>
+
+        </section>
+
+
+        <!-- QUICK ADD SCREEN -->
+
+        <section id="add-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>Quick Add</h2>
+
+            <form id="add-item-form">
+
+                <label for="item-name">
+                    Item name
+                </label>
+
+                <input type="text"
+                       id="item-name"
+                       required
+                       placeholder="e.g. Eggs">
+
+                <label for="item-aisle">
+                    Aisle or store section (optional)
+                </label>
+
+                <input type="text"
+                       id="item-aisle"
+                       placeholder="e.g. 9 or Dairy">
+
+                <label for="add-destination">
+                    Where should this go?
+                </label>
+
+                <select id="add-destination">
+
+                    <option value="shopping">
+                        Shopping List
+                    </option>
+
+                    <option value="inventory">
+                        Home Inventory
+                    </option>
+
+                    <option value="database">
+                        Item Database Only
+                    </option>
+
+                </select>
+
+                <button type="submit"
+                        class="primary-button">
+
+                    Save Item
+
+                </button>
+
+            </form>
+
+        </section>
+
+
+        <!-- SETTINGS SCREEN -->
+
+        <section id="settings-screen"
+                 class="screen"
+                 hidden>
+
+            <h2>Settings</h2>
+
+            <section class="card">
+
+                <h3>Backup &amp; Restore</h3>
+
+                <p>
+                    Save a backup of your inventory,
+                    shopping lists, recipes and app settings.
+                </p>
+
+                <button class="primary-button"
+                        id="export-backup">
+
+                    Download Backup
+
+                </button>
+
+                <p>
+                    Restore a previous backup or transfer
+                    your data from another device.
+                </p>
+
+                <label for="import-backup-file">
+                    Select a backup file
+                </label>
+
+                <input type="file"
+                       id="import-backup-file"
+                       accept=".json,application/json">
+
+                <button class="secondary-button"
+                        id="restore-backup"
+                        disabled>
+
+                    Restore Backup
+
+                </button>
+
+                <p id="backup-status"
+                   role="status"
+                   aria-live="polite"></p>
+
+            </section>
+
+            <section class="card">
+
+                <h3>About This App</h3>
+
+                <p>Home Shopping — Version 0.1</p>
+
+                <p>
+                    Your information is stored locally
+                    on this device.
+                </p>
+
+                <p>
+                    Automatic cross-device synchronization
+                    is not yet enabled.
+                </p>
+
+            </section>
+
+            <button class="secondary-button"
+                    data-screen="home">
+
+                Back to Home
+
+            </button>
+
+        </section>
+
+    </main>
+
+
+    <!-- BOTTOM NAVIGATION -->
+
+    <nav class="bottom-nav"
+         aria-label="Main navigation">
+
+        <button data-screen="home"
+                aria-current="page">
+            Home
+        </button>
+
+        <button data-screen="shopping">
+            Shop
+        </button>
+
+        <button data-screen="inventory">
+            Inventory
+        </button>
+
+        <button data-screen="recipes">
+            Recipes
+        </button>
+
+        <button data-screen="add">
+            + Add
+        </button>
+
+    </nav>
+
+
+    <!-- APPLICATION SCRIPTS -->
+
+    <script src="seed-data.js" defer></script>
+
+    <script src="database.js" defer></script>
+
+    <script src="app.js" defer></script>
+
+</body>
+
+</html>

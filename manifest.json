@@ -1,0 +1,19 @@
+
+{
+    "id": "./",
+    "name": "Home Shopping",
+    "short_name": "Home Shopping",
+    "description": "Personal shopping, inventory, recipes and household management.",
+    "start_url": "./index.html",
+    "scope": "./",
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#f5f7f5",
+    "theme_color": "#244c3d",
+    "lang": "en-US",
+    "categories": [
+        "shopping",
+        "lifestyle",
+        "productivity"
+    ]
+}
