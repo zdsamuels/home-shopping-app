@@ -6,7 +6,7 @@
 // ========================================
 
 const CACHE_PREFIX = "home-shopping-";
-const CACHE_NAME = CACHE_PREFIX + "v5";
+const CACHE_NAME = CACHE_PREFIX + "v10";
 const APP_FILES = [
     "./index.html",
     "./styles.css",

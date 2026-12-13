@@ -743,3 +743,162 @@ form .primary-button:last-child {
     font-size: 13px;
     margin: 0;
 }
+
+/* ITEM EDITOR */
+
+#edit-item-form label {
+    font-size: 14px;
+}
+
+#edit-item-form input,
+#edit-item-form select {
+    margin-bottom: 16px;
+}
+
+#edit-item-form .checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    min-height: 44px;
+    padding: 10px 0;
+    margin-bottom: 18px;
+
+    cursor: pointer;
+}
+
+#edit-item-form input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    margin: 0;
+
+    flex-shrink: 0;
+    accent-color: var(--primary);
+}
+
+#edit-item-form .secondary-button {
+    width: 100%;
+}
+
+#edit-item-form .primary-button {
+    margin-bottom: 10px;
+}
+
+/* STORAGE LOCATION MANAGER */
+
+#add-storage-location-form {
+    margin-bottom: 18px;
+}
+
+#open-bulk-storage {
+    width: 100%;
+    margin-bottom: 24px;
+}
+
+.storage-location-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+
+    padding: 16px;
+    margin-bottom: 12px;
+}
+
+.storage-location-card .item-name {
+    font-size: 18px;
+    color: var(--primary);
+}
+
+.storage-location-card .item-meta {
+    margin-top: 4px;
+    margin-bottom: 14px;
+}
+
+.storage-location-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.storage-location-actions button {
+    flex: 1;
+    font-size: 13px;
+    padding: 10px 12px;
+}
+
+#storage-locations-screen > .secondary-button {
+    width: 100%;
+    margin-top: 12px;
+}
+
+
+/* BULK STORAGE REASSIGNMENT */
+
+.bulk-selection-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.bulk-selection-actions button {
+    flex: 1;
+    font-size: 13px;
+}
+
+#bulk-storage-items {
+    max-height: 360px;
+    overflow-y: auto;
+
+    border: 1px solid var(--border);
+    border-radius: 10px;
+
+    margin-bottom: 20px;
+}
+
+.bulk-item-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    min-height: 60px;
+    padding: 12px;
+
+    margin: 0;
+    border-bottom: 1px solid var(--border);
+
+    cursor: pointer;
+}
+
+.bulk-item-row:last-child {
+    border-bottom: none;
+}
+
+.bulk-item-row input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+
+    margin: 0;
+    flex-shrink: 0;
+
+    accent-color: var(--primary);
+}
+
+.bulk-item-row .item-name,
+.bulk-item-row .item-meta {
+    display: block;
+}
+
+.bulk-item-row:has(input:checked) {
+    background: var(--primary-light);
+}
+
+#bulk-storage-form > .secondary-button {
+    width: 100%;
+}
+
+#bulk-selected-count {
+    font-size: 14px;
+    font-weight: 600;
+}

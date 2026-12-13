@@ -267,6 +267,91 @@
         </section>
 
 
+<!-- EDIT ITEM SCREEN -->
+
+<section id="edit-item-screen"
+         class="screen"
+         hidden>
+
+    <h2>Edit Item</h2>
+
+    <form id="edit-item-form">
+
+        <input type="hidden" id="edit-item-id">
+
+        <label for="edit-item-name">
+            Item name
+        </label>
+
+        <input type="text"
+               id="edit-item-name"
+               required>
+
+        <label for="edit-item-category">
+            Category
+        </label>
+
+        <input type="text"
+               id="edit-item-category">
+
+        <label for="edit-item-storage">
+            Home storage location
+        </label>
+
+        <select id="edit-item-storage">
+            <option value="">Unassigned</option>
+        </select>
+
+        <label for="edit-new-storage">
+            Or create a new storage location
+        </label>
+
+        <input type="text"
+               id="edit-new-storage"
+               placeholder="Optional">
+
+        <label for="edit-item-aisle">
+            Aisle or store section
+        </label>
+
+        <input type="text"
+               id="edit-item-aisle"
+               placeholder="e.g. 9, 13 or Produce">
+
+        <label for="edit-item-status">
+            Inventory status
+        </label>
+
+        <select id="edit-item-status">
+            <option value="good">Good</option>
+            <option value="low">Low</option>
+            <option value="out">Out</option>
+            <option value="unknown">Unknown</option>
+        </select>
+
+        <label class="checkbox-label">
+            <input type="checkbox"
+                   id="edit-item-shopping">
+            On shopping list
+        </label>
+
+        <button type="submit"
+                class="primary-button">
+            Save Changes
+        </button>
+
+        <button type="button"
+                class="secondary-button"
+                data-screen="items">
+            Cancel
+        </button>
+
+    </form>
+
+</section>
+
+
+
         <!-- QUICK ADD SCREEN -->
 
         <section id="add-screen"
@@ -285,6 +370,31 @@
                        id="item-name"
                        required
                        placeholder="e.g. Eggs">
+
+<label for="add-item-category">
+    Category (optional)
+</label>
+
+<input type="text"
+       id="add-item-category"
+       placeholder="e.g. Household Supplies">
+
+<label for="add-item-storage">
+    Home storage location
+</label>
+
+<select id="add-item-storage">
+    <option value="">Unassigned</option>
+</select>
+
+<label for="add-new-storage">
+    Or create a new storage location
+</label>
+
+<input type="text"
+       id="add-new-storage"
+       placeholder="Optional">
+
 
                 <label for="item-aisle">
                     Aisle or store section (optional)
@@ -326,6 +436,144 @@
         </section>
 
 
+<!-- BULK STORAGE REASSIGNMENT SCREEN -->
+
+<section id="bulk-storage-screen"
+         class="screen"
+         hidden>
+
+    <h2>Move Items</h2>
+
+    <p class="muted">
+        Select the items you want to move
+        to a different storage location.
+    </p>
+
+    <form id="bulk-storage-form">
+
+        <label for="bulk-storage-source">
+            Current storage location
+        </label>
+
+        <select id="bulk-storage-source">
+            <option value="all">All locations</option>
+        </select>
+
+        <label for="bulk-storage-search">
+            Find items
+        </label>
+
+        <input type="search"
+               id="bulk-storage-search"
+               placeholder="Search items...">
+
+        <div class="bulk-selection-actions">
+
+            <button type="button"
+                    class="secondary-button"
+                    id="bulk-select-all">
+                Select All Shown
+            </button>
+
+            <button type="button"
+                    class="secondary-button"
+                    id="bulk-deselect-all">
+                Clear Selection
+            </button>
+
+        </div>
+
+        <p id="bulk-selected-count"
+           class="muted"
+           aria-live="polite">
+            0 items selected
+        </p>
+
+        <div id="bulk-storage-items"></div>
+
+        <label for="bulk-storage-destination">
+            Move selected items to
+        </label>
+
+        <select id="bulk-storage-destination">
+            <option value="">Unassigned</option>
+        </select>
+
+        <button type="submit"
+                class="primary-button"
+                id="bulk-move-button"
+                disabled>
+            Move Selected Items
+        </button>
+
+        <button type="button"
+                class="secondary-button"
+                data-screen="storage-locations">
+            Cancel
+        </button>
+
+    </form>
+
+</section>
+
+
+
+<!-- STORAGE LOCATIONS SCREEN -->
+
+<section id="storage-locations-screen"
+         class="screen"
+         hidden>
+
+    <h2>Storage Locations</h2>
+
+    <p class="muted">
+        Organize where you keep things at home.
+    </p>
+
+    <form id="add-storage-location-form">
+
+        <label for="new-storage-location-name">
+            New storage location
+        </label>
+
+        <input type="text"
+               id="new-storage-location-name"
+               placeholder="e.g. Medicine Cabinet"
+               required>
+
+        <button type="submit"
+                class="primary-button">
+            + Add Location
+        </button>
+
+    </form>
+
+
+<button type="button"
+        class="secondary-button"
+        data-screen="bulk-storage"
+        id="open-bulk-storage">
+
+    Move Items Between Locations
+
+</button>
+
+<h3>Your Locations</h3>
+
+    <div id="storage-location-list"></div>
+
+    <button type="button"
+            class="secondary-button"
+            data-screen="settings">
+
+        Back to Settings
+
+    </button>
+
+</section>
+
+
+
         <!-- SETTINGS SCREEN -->
 
         <section id="settings-screen"
@@ -333,6 +581,26 @@
                  hidden>
 
             <h2>Settings</h2>
+
+<!-- STORAGE LOCATION MANAGER -->
+
+<section class="card">
+
+    <h3>Storage Locations</h3>
+
+    <p>
+        Manage where you keep items in your home.
+    </p>
+
+    <button type="button"
+            class="secondary-button"
+            data-screen="storage-locations">
+
+        Manage Storage Locations
+
+    </button>
+
+</section>
 
             <section class="card">
 
@@ -381,8 +649,7 @@
 
                 <h3>About This App</h3>
 
-                <p>Home Shopping — Version 0.1</p>
-
+<p>Home Shopping — Version 0.1.2</p>
                 <p>
                     Your information is stored locally
                     on this device.

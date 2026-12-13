@@ -135,11 +135,15 @@ async function refreshData() {
 
 
 
+
 async function refreshApp() {
 
     await refreshData();
 
+    await getStorageLocationNames();
+
     // Load personalized settings.
+
 
     const userName = await getSetting("userName");
 
@@ -247,20 +251,79 @@ function showScreen(name) {
 }
 
 
+
+
+
 function setupNavigation() {
 
-    document.addEventListener("click", event => {
+    document.addEventListener("click", async event => {
 
         const button =
             event.target.closest("[data-screen]");
 
-        if (button) {
-            showScreen(button.dataset.screen);
+        if (!button) return;
+
+        try {
+
+            const destination = button.dataset.screen;
+
+            if (destination === "add") {
+
+                const locations =
+                    await getStorageLocationNames();
+
+                const storageSelect =
+                    document.getElementById("add-item-storage");
+
+                const previousLocation = storageSelect.value;
+
+                storageSelect.innerHTML = `
+                    <option value="">Unassigned</option>
+
+                    ${locations.map(location => `
+                        <option value="${escapeHTML(location)}">
+                            ${escapeHTML(location)}
+                        </option>
+                    `).join("")}
+                `;
+
+                storageSelect.value =
+                    locations.includes(previousLocation)
+                        ? previousLocation
+                        : "";
+
+            }
+
+            if (destination === "bulk-storage") {
+
+                await openBulkStorage();
+
+                return;
+
+            }
+
+            if (destination === "storage-locations") {
+
+                await renderStorageLocations();
+
+            }
+
+            showScreen(destination);
+
+        } catch (error) {
+
+            console.error(error);
+
+            alert("Unable to open this screen.");
+
         }
 
     });
 
 }
+
+
+
 
 
 // ========================================
@@ -397,11 +460,16 @@ function getFilteredInventoryItems() {
 
     const previousLocation = locationFilter.value;
 
-    const locations = [...new Set(
-        appItems.map(item =>
-            (item.storage || "").trim()
-        ).filter(Boolean)
-    )].sort((a, b) => a.localeCompare(b));
+    
+const locations = [...new Set([
+    ...appItems.map(item =>
+        (item.storage || "").trim()
+    ),
+    ...cachedStorageLocations
+].filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b)
+);
+
 
     locationFilter.innerHTML = `
         <option value="all">All locations</option>
@@ -977,18 +1045,610 @@ function renderItems() {
 // EDIT EXISTING ITEM
 // ========================================
 
+
+/* STORAGE LOCATION MANAGER */
+
+/* BULK STORAGE REASSIGNMENT */
+
+const bulkSelectedItems = new Set();
+
+let cachedStorageLocations = [];
+
+async function handleBulkStorageMove(event) {
+
+    event.preventDefault();
+
+    const destination =
+        document.getElementById("bulk-storage-destination")
+            .value;
+
+    const selectedItems = appItems.filter(item =>
+        bulkSelectedItems.has(item.id)
+    );
+
+    if (!selectedItems.length) return;
+
+    const destinationName =
+        destination || "Unassigned";
+
+    const confirmed = confirm(
+        `Move ${selectedItems.length} item(s) ` +
+        `to "${destinationName}"?`
+    );
+
+    if (!confirmed) return;
+
+    await new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            ["items"],
+            "readwrite"
+        );
+
+        const itemStore =
+            transaction.objectStore("items");
+
+        const updatedAt = new Date().toISOString();
+
+        selectedItems.forEach(item => {
+
+            itemStore.put({
+                ...item,
+                storage: destination,
+                updatedAt
+            });
+
+        });
+
+        transaction.oncomplete = () => resolve();
+
+        transaction.onerror = () =>
+            reject(transaction.error);
+
+        transaction.onabort = () =>
+            reject(transaction.error ||
+                new Error("Unable to move items."));
+
+    });
+
+    bulkSelectedItems.clear();
+
+    await refreshApp();
+
+    await renderStorageLocations();
+
+    showScreen("storage-locations");
+
+}
+
+async function openBulkStorage() {
+
+    bulkSelectedItems.clear();
+
+    const locations = await getStorageLocationNames();
+
+    document.getElementById("bulk-storage-source")
+        .innerHTML = `
+            <option value="all">All locations</option>
+            <option value="unassigned">Unassigned</option>
+
+            ${locations.map(location => `
+                <option value="location:${escapeHTML(location)}">
+                    ${escapeHTML(location)}
+                </option>
+            `).join("")}
+        `;
+
+    document.getElementById("bulk-storage-destination")
+        .innerHTML = `
+            <option value="">Unassigned</option>
+
+            ${locations.map(location => `
+                <option value="${escapeHTML(location)}">
+                    ${escapeHTML(location)}
+                </option>
+            `).join("")}
+        `;
+
+    document.getElementById("bulk-storage-search")
+        .value = "";
+
+    renderBulkStorageItems();
+
+    showScreen("bulk-storage");
+
+}
+
+
+function getBulkVisibleItems() {
+
+    const source =
+        document.getElementById("bulk-storage-source")
+            .value;
+
+    const search =
+        document.getElementById("bulk-storage-search")
+            .value.trim().toLowerCase();
+
+    return sortItems(appItems).filter(item => {
+
+        const storage = (item.storage || "").trim();
+
+        const matchesLocation =
+            source === "all" ||
+            (source === "unassigned" && !storage) ||
+            source === "location:" + storage;
+
+        const matchesSearch = [
+            item.name,
+            item.category,
+            storage
+        ].join(" ").toLowerCase().includes(search);
+
+        return matchesLocation && matchesSearch;
+
+    });
+
+}
+
+
+function updateBulkSelectionCount() {
+
+    const count = bulkSelectedItems.size;
+
+    document.getElementById("bulk-selected-count")
+        .textContent =
+            `${count} ${count === 1 ? "item" : "items"} selected`;
+
+    document.getElementById("bulk-move-button")
+        .disabled = count === 0;
+
+}
+
+
+function renderBulkStorageItems() {
+
+    const container =
+        document.getElementById("bulk-storage-items");
+
+    const items = getBulkVisibleItems();
+
+    container.innerHTML = items.length
+        ? items.map(item => `
+
+            <label class="bulk-item-row">
+
+                <input type="checkbox"
+                    class="bulk-item-checkbox"
+                    value="${escapeHTML(item.id)}"
+                    ${bulkSelectedItems.has(item.id)
+                        ? "checked" : ""}>
+
+                <span class="item-details">
+
+                    <span class="item-name">
+                        ${escapeHTML(item.name)}
+                    </span>
+
+                    <span class="item-meta">
+                        ${escapeHTML(
+                            item.storage || "Unassigned"
+                        )}
+                    </span>
+
+                </span>
+
+            </label>
+
+        `).join("")
+        : `<p class="empty-state">
+               No matching items.
+           </p>`;
+
+    updateBulkSelectionCount();
+
+}
+
+
+
+
+async function getStorageLocationNames() {
+
+    const savedLocations =
+        await getAllRecords("storageLocations");
+
+    const names = new Set([
+        ...savedLocations.map(location => location.name),
+        ...appItems.map(item => item.storage)
+    ].map(name => (name || "").trim()).filter(Boolean));
+
+    cachedStorageLocations = [...names].sort(
+        (a, b) => a.localeCompare(b)
+    );
+
+    return cachedStorageLocations;
+
+}
+
+
+
+async function handleAddStorageLocation(event) {
+
+    event.preventDefault();
+
+    const input =
+        document.getElementById("new-storage-location-name");
+
+    const name = input.value.trim();
+
+    if (!name) return;
+
+    const locations = await getStorageLocationNames();
+
+    const duplicate = locations.some(location =>
+        location.toLowerCase() === name.toLowerCase()
+    );
+
+    if (duplicate) {
+
+        alert("That storage location already exists.");
+
+        return;
+
+    }
+
+    await saveRecord("storageLocations", {
+
+        name: name
+
+    });
+
+    input.value = "";
+
+    await renderStorageLocations();
+
+}
+
+async function renameStorageLocation(oldName) {
+
+    const response = prompt(
+        "Enter the new storage location name:",
+        oldName
+    );
+
+    if (response === null) return;
+
+    const newName = response.trim();
+
+    if (!newName || newName === oldName) return;
+
+    const locations = await getStorageLocationNames();
+
+    const duplicate = locations.some(location =>
+        location !== oldName &&
+        location.toLowerCase() === newName.toLowerCase()
+    );
+
+    if (duplicate) {
+
+        alert("That storage location already exists.");
+
+        return;
+
+    }
+
+    const savedLocations =
+        await getAllRecords("storageLocations");
+
+    const existingLocations = savedLocations.filter(
+        location => location.name.trim() === oldName
+    );
+
+    const affectedItems = appItems.filter(
+        item => (item.storage || "").trim() === oldName
+    );
+
+    await new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            ["items", "storageLocations"],
+            "readwrite"
+        );
+
+        const itemStore =
+            transaction.objectStore("items");
+
+        const locationStore =
+            transaction.objectStore("storageLocations");
+
+        const updatedAt = new Date().toISOString();
+
+        affectedItems.forEach(item => {
+
+            itemStore.put({
+                ...item,
+                storage: newName,
+                updatedAt
+            });
+
+        });
+
+        locationStore.put({
+            ...existingLocations[0],
+            id: existingLocations[0]?.id || createId(),
+            name: newName,
+            updatedAt
+        });
+
+        existingLocations.slice(1).forEach(location => {
+
+            locationStore.delete(location.id);
+
+        });
+
+        transaction.oncomplete = () => resolve();
+
+        transaction.onerror = () =>
+            reject(transaction.error);
+
+        transaction.onabort = () =>
+            reject(transaction.error ||
+                new Error("Rename failed."));
+
+    });
+
+    await refreshApp();
+
+    await renderStorageLocations();
+
+}
+
+async function removeStorageLocation(name) {
+
+    const affectedItems = appItems.filter(
+        item => (item.storage || "").trim() === name
+    );
+
+    const confirmed = confirm(
+        `Remove "${name}"?\n\n` +
+        `${affectedItems.length} assigned item(s) ` +
+        `will be moved to Unassigned.\n\n` +
+        `No items will be deleted.`
+    );
+
+    if (!confirmed) return;
+
+    const savedLocations =
+        await getAllRecords("storageLocations");
+
+    const matchingLocations = savedLocations.filter(
+        location => location.name.trim() === name
+    );
+
+    await new Promise((resolve, reject) => {
+
+        const transaction = db.transaction(
+            ["items", "storageLocations"],
+            "readwrite"
+        );
+
+        const itemStore =
+            transaction.objectStore("items");
+
+        const locationStore =
+            transaction.objectStore("storageLocations");
+
+        const updatedAt = new Date().toISOString();
+
+        affectedItems.forEach(item => {
+
+            itemStore.put({
+                ...item,
+                storage: "",
+                updatedAt
+            });
+
+        });
+
+        matchingLocations.forEach(location => {
+
+            locationStore.delete(location.id);
+
+        });
+
+        transaction.oncomplete = () => resolve();
+
+        transaction.onerror = () =>
+            reject(transaction.error);
+
+        transaction.onabort = () =>
+            reject(transaction.error ||
+                new Error("Location removal failed."));
+
+    });
+
+    await refreshApp();
+
+    await renderStorageLocations();
+
+}
+
+async function renderStorageLocations() {
+
+    const container =
+        document.getElementById("storage-location-list");
+
+    const locations = await getStorageLocationNames();
+
+    if (!locations.length) {
+
+        container.innerHTML = `
+            <p class="empty-state">
+                No storage locations yet.
+            </p>
+        `;
+
+        return;
+
+    }
+
+    container.innerHTML = locations.map(location => {
+
+        const count = appItems.filter(item =>
+            (item.storage || "").trim() === location
+        ).length;
+
+        return `
+            <div class="storage-location-card">
+
+                <div class="item-name">
+                    ${escapeHTML(location)}
+                </div>
+
+                <p class="item-meta">
+                    ${count} ${count === 1 ? "item" : "items"}
+                </p>
+
+                <div class="storage-location-actions">
+
+                    <button type="button"
+                        class="secondary-button"
+                        data-action="view-storage"
+                        data-location="${escapeHTML(location)}">
+                        View Items
+                    </button>
+
+                    <button type="button"
+                        class="secondary-button"
+                        data-action="rename-storage"
+                        data-location="${escapeHTML(location)}">
+                        Rename
+                    </button>
+
+                    <button type="button"
+                        class="danger-button"
+                        data-action="remove-storage"
+                        data-location="${escapeHTML(location)}">
+                        Remove
+                    </button>
+
+                </div>
+
+            </div>
+        `;
+
+    }).join("");
+
+}
+
+
+
 async function editItem(itemId) {
 
     const item = itemFor(itemId);
 
     if (!item) return;
 
-    const name = prompt(
-        "Item name:",
-        item.name
+    const savedLocations =
+        await getAllRecords("storageLocations");
+
+    const locations = [...new Set([
+        ...savedLocations.map(location => location.name),
+        ...appItems.map(item => item.storage)
+    ].filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b)
     );
 
-    if (name === null || !name.trim()) return;
+    const storageSelect =
+        document.getElementById("edit-item-storage");
+
+    storageSelect.innerHTML = `
+        <option value="">Unassigned</option>
+
+        ${locations.map(location => `
+            <option value="${escapeHTML(location)}">
+                ${escapeHTML(location)}
+            </option>
+        `).join("")}
+    `;
+
+    document.getElementById("edit-item-id")
+        .value = item.id;
+
+    document.getElementById("edit-item-name")
+        .value = item.name;
+
+    document.getElementById("edit-item-category")
+        .value = item.category || "";
+
+    storageSelect.value = item.storage || "";
+
+    document.getElementById("edit-new-storage")
+        .value = "";
+
+    document.getElementById("edit-item-aisle")
+        .value = item.storeLocations?.[appStore?.id]
+            ?.join(", ") || "";
+
+    document.getElementById("edit-item-status")
+        .value = inventoryFor(item.id)?.status
+            || "unknown";
+
+    document.getElementById("edit-item-shopping")
+        .checked = appShoppingList.some(
+            entry => entry.itemId === item.id
+        );
+
+    showScreen("edit-item");
+
+}
+
+
+
+// ========================================
+// QUICK ADD
+// ========================================
+
+async function handleEditItem(event) {
+
+    event.preventDefault();
+
+    const itemId =
+        document.getElementById("edit-item-id").value;
+
+    const item = itemFor(itemId);
+
+    if (!item) return;
+
+    const name =
+        document.getElementById("edit-item-name")
+            .value.trim();
+
+    const category =
+        document.getElementById("edit-item-category")
+            .value.trim() || "Uncategorized";
+
+    const newStorage =
+        document.getElementById("edit-new-storage")
+            .value.trim();
+
+    let storage = newStorage ||
+        document.getElementById("edit-item-storage")
+            .value;
+
+    const aisle =
+        document.getElementById("edit-item-aisle")
+            .value.trim();
+
+    const status =
+        document.getElementById("edit-item-status")
+            .value;
+
+    const onShoppingList =
+        document.getElementById("edit-item-shopping")
+            .checked;
+
+    if (!name) return;
 
     const duplicate = await findItemByName(name);
 
@@ -999,64 +1659,94 @@ async function editItem(itemId) {
 
     }
 
-    const aisle = prompt(
-        "Aisle or store section. Separate multiple aisles with commas:",
-        item.storeLocations?.[appStore.id]
-            ?.join(", ") || ""
-    );
+    // SAVE STORAGE LOCATION
 
-    if (aisle === null) return;
+    if (storage) {
 
-    const storage = prompt(
-        "Where do you keep this at home?",
-        item.storage || ""
-    );
+        const locations =
+            await getAllRecords("storageLocations");
 
-    if (storage === null) return;
+        const existingLocation = locations.find(
+            location =>
+                location.name.toLowerCase() ===
+                storage.toLowerCase()
+        );
 
-    const storageName = storage.trim() || "Other";
+        if (existingLocation) {
+
+            storage = existingLocation.name;
+
+        } else {
+
+            await saveRecord("storageLocations", {
+                name: storage
+            });
+
+        }
+
+    }
+
+    // SAVE ITEM DETAILS
+
+    const storeLocations = {
+        ...item.storeLocations
+    };
+
+    if (appStore?.id) {
+
+        storeLocations[appStore.id] = aisle
+            .split(",")
+            .map(value => value.trim())
+            .filter(Boolean);
+
+    }
 
     await saveRecord("items", {
 
         ...item,
-
-        name: name.trim(),
-
-        storage: storageName,
-
-        storeLocations: {
-            ...item.storeLocations,
-            [appStore.id]: aisle
-                .split(",")
-                .map(value => value.trim())
-                .filter(Boolean)
-        }
+        name: name,
+        category: category,
+        storage: storage,
+        storeLocations: storeLocations
 
     });
 
-    const locations =
-        await getAllRecords("storageLocations");
+    // SAVE INVENTORY STATUS
 
-    if (!locations.some(
-        location =>
-            location.name.toLowerCase() ===
-            storageName.toLowerCase()
-    )) {
+    const previousStatus =
+        inventoryFor(itemId)?.status || "unknown";
 
-        await saveRecord("storageLocations", {
-            name: storageName
-        });
+    if (status !== previousStatus) {
+
+        await setInventoryStatus(itemId, status);
+
+    }
+
+    // UPDATE SHOPPING LIST
+
+    const existingShopping = appShoppingList.find(
+        entry => entry.itemId === itemId
+    );
+
+    if (onShoppingList && !existingShopping) {
+
+        await addToShoppingList(itemId);
+
+    } else if (!onShoppingList && existingShopping) {
+
+        await deleteRecord(
+            "shoppingList",
+            existingShopping.id
+        );
 
     }
 
     await refreshApp();
 
+    showScreen("items");
+
 }
 
-
-// ========================================
-// QUICK ADD
-// ========================================
 
 async function handleQuickAdd(event) {
 
@@ -1065,6 +1755,18 @@ async function handleQuickAdd(event) {
     const name =
         document.getElementById("item-name")
             .value.trim();
+
+    const category =
+        document.getElementById("add-item-category")
+            .value.trim();
+
+    const newStorage =
+        document.getElementById("add-new-storage")
+            .value.trim();
+
+    let storage = newStorage ||
+        document.getElementById("add-item-storage")
+            .value;
 
     const aisle =
         document.getElementById("item-aisle")
@@ -1076,6 +1778,30 @@ async function handleQuickAdd(event) {
 
     if (!name) return;
 
+    if (storage) {
+
+        const locations = await getStorageLocationNames();
+
+        const existingLocation = locations.find(
+            location =>
+                location.toLowerCase() ===
+                storage.toLowerCase()
+        );
+
+        if (existingLocation) {
+
+            storage = existingLocation;
+
+        } else {
+
+            await saveRecord("storageLocations", {
+                name: storage
+            });
+
+        }
+
+    }
+
     let item = await findItemByName(name);
 
     if (!item) {
@@ -1083,8 +1809,8 @@ async function handleQuickAdd(event) {
         item = await saveRecord("items", {
 
             name: name,
-            category: "Uncategorized",
-            storage: "Other",
+            category: category || "Uncategorized",
+            storage: storage,
             notes: "",
             trackInventory: true,
             restock: true,
@@ -1107,19 +1833,28 @@ async function handleQuickAdd(event) {
 
         });
 
-    } else if (aisle) {
+    } else if (aisle || category || storage) {
+
+        const storeLocations = {
+            ...item.storeLocations
+        };
+
+        if (aisle) {
+
+            storeLocations[appStore.id] = aisle
+                .split(",")
+                .map(value => value.trim())
+                .filter(Boolean);
+
+        }
 
         item = await saveRecord("items", {
 
             ...item,
 
-            storeLocations: {
-                ...item.storeLocations,
-                [appStore.id]: aisle
-                    .split(",")
-                    .map(value => value.trim())
-                    .filter(Boolean)
-            }
+            category: category || item.category,
+            storage: storage || item.storage,
+            storeLocations: storeLocations
 
         });
 
@@ -1149,6 +1884,7 @@ async function handleQuickAdd(event) {
     );
 
 }
+
 
 
 // ========================================
@@ -1303,6 +2039,51 @@ function setupActions() {
             try {
 
                 switch (action) {
+
+case "remove-storage":
+
+    await removeStorageLocation(
+        button.dataset.location
+    );
+
+    break;
+
+
+case "rename-storage":
+
+    await renameStorageLocation(
+        button.dataset.location
+    );
+
+    break;
+
+
+case "view-storage": {
+
+    const location = button.dataset.location;
+
+    document.getElementById("inventory-search")
+        .value = "";
+
+    document.getElementById("inventory-status-filter")
+        .value = "all";
+
+    document.getElementById("inventory-sort")
+        .value = "name";
+
+    renderInventory();
+
+    document.getElementById("inventory-location-filter")
+        .value = location;
+
+    renderInventory();
+
+    showScreen("inventory");
+
+    break;
+
+}
+
 
                     case "inventory-status":
 
@@ -1659,30 +2440,136 @@ document.getElementById("clear-inventory-filters")
 
     });
 
-document.getElementById("item-search")
-    .addEventListener("input", renderItems);
+
+document.getElementById("add-item-form")
+    .addEventListener("submit", async event => {
+
+        try {
+
+            await handleQuickAdd(event);
+
+        } catch (error) {
+
+            console.error(error);
+
+            alert("Unable to save the item.");
+
+        }
+
+    });
+
+document.getElementById("edit-item-form")
+    .addEventListener("submit", async event => {
+
+        try {
+
+            await handleEditItem(event);
+
+        } catch (error) {
+
+            console.error(error);
+
+            alert("Unable to save changes.");
+
+        }
+
+    });
 
 
-        document.getElementById("add-item-form")
-            .addEventListener("submit", async event => {
 
-                try {
+document.getElementById("add-storage-location-form")
+    .addEventListener("submit", async event => {
 
-                    await handleQuickAdd(event);
+        try {
 
-                } catch (error) {
+            await handleAddStorageLocation(event);
 
-                    console.error(error);
+        } catch (error) {
 
-                    alert("Unable to save the item.");
+            console.error(error);
 
-                }
+            alert("Unable to save the storage location.");
 
-            });
+        }
 
-        showScreen("home");
+    });
 
-        console.log("Home Shopping App is ready.");
+
+/* BULK STORAGE EVENTS */
+
+document.getElementById("bulk-storage-source")
+    .addEventListener("change", renderBulkStorageItems);
+
+document.getElementById("bulk-storage-search")
+    .addEventListener("input", renderBulkStorageItems);
+
+document.getElementById("bulk-storage-items")
+    .addEventListener("change", event => {
+
+        if (!event.target.matches(".bulk-item-checkbox")) {
+            return;
+        }
+
+        const itemId = event.target.value;
+
+        if (event.target.checked) {
+
+            bulkSelectedItems.add(itemId);
+
+        } else {
+
+            bulkSelectedItems.delete(itemId);
+
+        }
+
+        updateBulkSelectionCount();
+
+    });
+
+document.getElementById("bulk-select-all")
+    .addEventListener("click", () => {
+
+        getBulkVisibleItems().forEach(item => {
+
+            bulkSelectedItems.add(item.id);
+
+        });
+
+        renderBulkStorageItems();
+
+    });
+
+document.getElementById("bulk-deselect-all")
+    .addEventListener("click", () => {
+
+        bulkSelectedItems.clear();
+
+        renderBulkStorageItems();
+
+    });
+
+document.getElementById("bulk-storage-form")
+    .addEventListener("submit", async event => {
+
+        try {
+
+            await handleBulkStorageMove(event);
+
+        } catch (error) {
+
+            console.error(error);
+
+            alert("Unable to move selected items.");
+
+        }
+
+    });
+
+showScreen("home");
+
+console.log("Home Shopping App is ready.");
+
+
 
     } catch (error) {
 
@@ -1886,3 +2773,4 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
 });
+
