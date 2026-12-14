@@ -240,6 +240,8 @@
 <button type="button" class="secondary-button" id="kitchen-resume">Cooking Mode / Resume</button>
             <button type="button" class="primary-button" data-action="new-recipe">+ New Recipe</button>
 
+            <label for="recipe-search" class="muted">Find a recipe</label>
+            <input type="search" id="recipe-search" placeholder="Search recipes...">
             <div id="recipe-list">
 
                 <p>No saved recipes yet.</p>
@@ -284,6 +286,7 @@
     <details class="compact-section"><summary>Additional details</summary><label for="recipe-description">Description</label><textarea id="recipe-description"></textarea><label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://..."><label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea></details>
     <button type="submit" class="primary-button">Save Recipe</button>
     <button type="button" class="secondary-button" data-screen="recipes">Cancel</button>
+    <button type="button" class="danger-button recipe-delete" id="recipe-delete" data-action="delete-recipe" hidden>Delete Recipe</button>
   </form>
 </section>
 
@@ -682,7 +685,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.3.4</p>
+<p>Home Shopping — Version 0.3.5</p>
                 <p>
                     Your information is stored locally
                     on this device.

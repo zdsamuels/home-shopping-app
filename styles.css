@@ -958,3 +958,15 @@ form .primary-button:last-child {
 #kitchen-content .kitchen-settings > summary {font-size:16px;}
 #kitchen-content .recipe-actions {gap:6px;}
 #cooking-alert-status:empty {display:none;}
+
+/* Compact recipe library */
+.recipe-library-card {padding:0;overflow:hidden;}
+.recipe-library-card > summary {display:block;position:relative;cursor:pointer;list-style:none;padding:16px 44px 16px 16px;min-height:64px;}
+.recipe-library-card > summary::-webkit-details-marker {display:none;}
+.recipe-library-card > summary::after {content:"⌄";position:absolute;right:17px;top:16px;font-size:22px;color:var(--text-secondary);}
+.recipe-library-card[open] > summary::after {content:"⌃";}
+.recipe-library-title {display:block;font-size:21px;font-weight:650;line-height:1.35;color:var(--primary);overflow-wrap:anywhere;}
+.recipe-library-meta {display:block;font-size:14px;margin-top:5px;}
+.recipe-library-body {padding:14px 16px 16px;border-top:1px solid var(--border);}
+.recipe-library-card > summary:focus-visible {outline:3px solid #397aab;outline-offset:-4px;}
+.recipe-delete {display:block;margin-top:24px;}

@@ -102,6 +102,9 @@ function openRecipeEditor(id) {
     editingRecipe = id ? appRecipes.find(r=>r.id===id) : null;
     if (id && !editingRecipe) return;
     const recipe = editingRecipe || {};
+    const deleteButton = field('recipe-delete');
+    deleteButton.hidden = !editingRecipe || activeScreen === 'kitchen';
+    deleteButton.dataset.id = editingRecipe?.id || '';
     field('recipe-editor-title').textContent = id ? 'Edit Recipe' : 'New Recipe';
     for (const [key,value] of Object.entries({'recipe-name':recipe.name,'recipe-description':recipe.description,'recipe-servings':recipe.servings,'recipe-source':recipe.sourceUrl,'recipe-instructions':asLines(recipe.instructions),'recipe-equipment':asLines(recipe.equipment),'recipe-notes':recipe.notes})) field(key).value = value ?? '';
     field('recipe-editor-ingredients').replaceChildren(); recipeGroupMetadata = new WeakMap();
@@ -129,7 +132,11 @@ async function saveRecipeEditor(event) {
 }
 async function removeRecipe(id) {
     const recipe = appRecipes.find(r=>r.id===id);
-    if (recipe && confirm(`Delete recipe "${recipe.name}"? Inventory items will not be deleted.`)) await deleteRecord('recipes',id);
+    if (recipe && confirm(`Delete recipe "${recipe.name}"? Inventory items will not be deleted.`)) {
+        await deleteRecord('recipes',id);
+        editingRecipe = null;
+        showScreen('recipes');
+    }
 }
 async function shopRecipe(id) {
     const recipe = appRecipes.find(r=>r.id===id); if (!recipe) return;
@@ -151,18 +158,36 @@ async function shopRecipe(id) {
 }
 function renderRecipes() {
     const container = field('recipe-list');
+    const openId = container.querySelector('.recipe-card[open]')?.dataset.recipeId;
     container.innerHTML = appRecipes.map(recipe=> {
         const groups = recipe.ingredients || [];
         const required = groups.filter(g=>!g.optional);
         const ready = required.filter(g=>recipeGroupState(g)==='good').length;
         const summary = required.length ? `${ready} of ${required.length} required groups marked Good` : 'No required ingredients listed';
-        return `<article class="recipe-card"><h3>${escapeHTML(recipe.name)}</h3><p class="muted">${escapeHTML(summary)} · ${recipe.draft?'Template':'Saved recipe'}${recipe.servings?` · ${escapeHTML(recipe.servings)} serving(s)`:''}</p>${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
+        return `<details class="recipe-card recipe-library-card" data-recipe-id="${escapeHTML(recipe.id)}" data-recipe-name="${escapeHTML(recipe.name)}" ${openId===recipe.id?'open':''}><summary><span class="recipe-library-title">${escapeHTML(recipe.name)}</span><span class="muted recipe-library-meta">${escapeHTML(summary)} · ${recipe.draft?'Template':'Saved recipe'}${recipe.servings?` · ${escapeHTML(recipe.servings)} serving(s)`:''}</span></summary><div class="recipe-library-body">${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
         ${groups.map(g=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML(g.groupName || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML(g.quantity || '')}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const info=cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${item && item.restock!==false && s!=='good'?`<button type="button" class="secondary-button" data-action="add-shopping" data-id="${escapeHTML(id)}">+ Shop ${escapeHTML(item.name)}</button>`:''}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
         ${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.equipment?.length?`<h4>Equipment</h4><p class="recipe-text">${escapeHTML(asLines(recipe.equipment))}</p>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
-        <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button><button class="danger-button" data-action="delete-recipe" data-id="${escapeHTML(recipe.id)}">Delete Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></article>`;
+        <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></div></details>`;
     }).join('') || '<p class="empty-state">No saved recipes yet.</p>';
+    filterRecipeLibrary();
+}
+function filterRecipeLibrary() {
+    const container = field('recipe-list');
+    const query = field('recipe-search').value.trim().toLocaleLowerCase();
+    const cards = [...container.querySelectorAll('.recipe-library-card')];
+    for (const card of cards) card.hidden = !card.dataset.recipeName.toLocaleLowerCase().includes(query);
+    container.querySelector('.recipe-no-results')?.remove();
+    if (cards.length && cards.every(card=>card.hidden)) {
+        const p = document.createElement('p'); p.className='empty-state recipe-no-results'; p.textContent='No matching recipes.'; container.append(p);
+    }
 }
 function setupRecipeEditor() {
+    field('recipe-search').addEventListener('input',filterRecipeLibrary);
+    field('recipe-list').addEventListener('click',event=>{
+        const summary=event.target.closest('.recipe-library-card > summary');
+        if (!summary || summary.parentElement.open) return;
+        field('recipe-list').querySelectorAll('.recipe-library-card[open]').forEach(card=>{card.open=false;});
+    });
     field('recipe-add-group').addEventListener('click',()=>appendIngredientGroup());
     field('add-cooking-method').addEventListener('click',()=>appendCookingMethod());
     field('recipe-editor-form').addEventListener('submit',async event=>{
