@@ -76,18 +76,27 @@ function appendAlternative(group, id = '', fallbackName = '') {
     if (!id && fallbackName) select.add(new Option(`${fallbackName} (unlinked ingredient)`,'__unlinked__'));
     select.value = id || (fallbackName ? '__unlinked__' : '');
     const remove = document.createElement('button'); remove.type = 'button'; remove.className='secondary-button'; remove.textContent='Remove'; remove.setAttribute('aria-label','Remove ingredient option');
-    remove.addEventListener('click',()=>row.remove()); row.append(select,remove);
+    remove.addEventListener('click',()=>{row.remove(); updateIngredientSummary(group);}); row.append(select,remove);
     group.querySelector('.recipe-options').append(row);
 }
-function appendIngredientGroup(ingredient = {}) {
-    const group = document.createElement('fieldset'); group.className='ingredient-group';
+function appendIngredientGroup(ingredient = {}, expand = true) {
+    const group = document.createElement('details'); group.className='ingredient-group compact-section'; group.open = expand;
     recipeGroupMetadata.set(group,ingredient);
-    group.innerHTML = `<legend>Ingredient group</legend><label>Group label (optional)<input class="group-name" value="${escapeHTML(ingredient.groupName || '')}" placeholder="e.g. Pasta"></label><div class="recipe-options"></div><button type="button" class="secondary-button add-alternative">+ Alternative</button><label>Quantity<input class="group-quantity" value="${escapeHTML(ingredient.quantity ?? '')}" placeholder="e.g. 200 g"></label><label>Recipe-specific cooking time (minutes, optional)<input type="number" min="0" step="any" class="group-cook" value="${escapeHTML(ingredient.cookMinutes ?? '')}"></label><label class="recipe-editor-check"><input type="checkbox" class="group-optional" ${ingredient.optional?'checked':''}>Optional ingredient</label><button type="button" class="danger-button remove-group">Remove Ingredient Group</button>`;
-    group.querySelector('.add-alternative').addEventListener('click',()=>appendAlternative(group));
+    group.innerHTML = `<summary>Ingredient</summary><label>Group label (optional)<input class="group-name" value="${escapeHTML(ingredient.groupName || '')}" placeholder="e.g. Pasta"></label><div class="recipe-options"></div><button type="button" class="secondary-button add-alternative">+ Alternative</button><label>Quantity<input class="group-quantity" value="${escapeHTML(ingredient.quantity ?? '')}" placeholder="e.g. 200 g"></label><label>Cooking minutes (blank = package time)<input type="number" min="0" step="any" class="group-cook" value="${escapeHTML(ingredient.cookMinutes ?? '')}"></label><label>Prep / preheat minutes (blank = package time)<input type="number" min="0" max="1440" step="any" class="group-prep" value="${escapeHTML(ingredient.prepMinutes ?? '')}"></label><label>Rest / finish minutes<input type="number" min="0" max="1440" step="any" class="group-rest" value="${escapeHTML(ingredient.restMinutes ?? '')}"></label><label class="recipe-editor-check"><input type="checkbox" class="group-untimed" ${ingredient.untimed?'checked':''}>No timer needed</label><label class="recipe-editor-check"><input type="checkbox" class="group-optional" ${ingredient.optional?'checked':''}>Optional ingredient</label><button type="button" class="danger-button remove-group">Remove Ingredient Group</button>`;
+    group.querySelector('.add-alternative').addEventListener('click',()=>{appendAlternative(group); updateIngredientSummary(group);});
     group.querySelector('.remove-group').addEventListener('click',()=>group.remove());
     const ids = ingredientIds(ingredient);
     if (ids.length) ids.forEach(id=>appendAlternative(group,id,ingredient.name)); else appendAlternative(group,'',ingredient.name || '');
+    group.addEventListener('input',()=>updateIngredientSummary(group));
+    group.addEventListener('change',()=>updateIngredientSummary(group));
+    updateIngredientSummary(group);
     field('recipe-editor-ingredients').append(group);
+}
+function updateIngredientSummary(group) {
+    const names = [...group.querySelectorAll('.recipe-options select')].filter(x=>x.value).map(x=>x.selectedOptions[0]?.textContent || '');
+    const label = group.querySelector('.group-name').value.trim();
+    const qty = group.querySelector('.group-quantity').value.trim();
+    group.querySelector('summary').textContent = [label || names.join(' / ') || 'Choose ingredient', label && names.length ? names.join(' / ') : '', qty, group.querySelector('.group-optional').checked ? 'Optional' : ''].filter(Boolean).join(' · ');
 }
 function openRecipeEditor(id) {
     editingRecipe = id ? appRecipes.find(r=>r.id===id) : null;
@@ -96,7 +105,8 @@ function openRecipeEditor(id) {
     field('recipe-editor-title').textContent = id ? 'Edit Recipe' : 'New Recipe';
     for (const [key,value] of Object.entries({'recipe-name':recipe.name,'recipe-description':recipe.description,'recipe-servings':recipe.servings,'recipe-source':recipe.sourceUrl,'recipe-instructions':asLines(recipe.instructions),'recipe-equipment':asLines(recipe.equipment),'recipe-notes':recipe.notes})) field(key).value = value ?? '';
     field('recipe-editor-ingredients').replaceChildren(); recipeGroupMetadata = new WeakMap();
-    (recipe.ingredients || []).forEach(appendIngredientGroup);
+    field('recipe-editor-form').querySelectorAll('details').forEach(d=>d.open=false);
+    (recipe.ingredients || []).forEach(g=>appendIngredientGroup(g,false));
     showScreen('edit-recipe');
 }
 async function saveRecipeEditor(event) {
@@ -107,15 +117,15 @@ async function saveRecipeEditor(event) {
         const original = recipeGroupMetadata.get(group) || {};
         const values = [...group.querySelectorAll('.recipe-options select')].map(s=>s.value);
         const ids = [...new Set(values.filter(v=>v && v!=='__unlinked__'))];
-        if (!ids.length && !values.includes('__unlinked__')) {alert('Choose an item in every ingredient group, or remove the empty group.');return;}
-        if (values.includes('__unlinked__') && ids.length) {alert('Replace the unlinked ingredient or remove it before adding alternatives.');return;}
+        if (!ids.length && !values.includes('__unlinked__')) {group.open=true;alert('Choose an item in every ingredient group, or remove the empty group.');return;}
+        if (values.includes('__unlinked__') && ids.length) {group.open=true;alert('Replace the unlinked ingredient or remove it before adding alternatives.');return;}
         const cook = group.querySelector('.group-cook').value;
-        ingredients.push({...original,itemId:ids[0] || null,alternativeItemIds:ids.slice(1),name:itemFor(ids[0])?.name || original.name || 'Unknown ingredient',groupName:group.querySelector('.group-name').value.trim(),quantity:group.querySelector('.group-quantity').value.trim(),optional:group.querySelector('.group-optional').checked,cookMinutes:cook === '' ? null : Number(cook)});
+        ingredients.push({...original,itemId:ids[0] || null,alternativeItemIds:ids.slice(1),name:itemFor(ids[0])?.name || original.name || 'Unknown ingredient',groupName:group.querySelector('.group-name').value.trim(),quantity:group.querySelector('.group-quantity').value.trim(),optional:group.querySelector('.group-optional').checked,prepMinutes:group.querySelector('.group-prep').value === '' ? null : Number(group.querySelector('.group-prep').value),restMinutes:group.querySelector('.group-rest').value === '' ? null : Number(group.querySelector('.group-rest').value),untimed:group.querySelector('.group-untimed').checked,cookMinutes:cook === '' ? null : Number(cook)});
     }
     const previous = editingRecipe || {};
     const unchangedLines = (key,id) => field(id).value === asLines(previous[key]) ? previous[key] ?? [] : lines(field(id).value);
     await saveRecord('recipes',{...previous,name,description:field('recipe-description').value.trim(),servings:field('recipe-servings').value ? Number(field('recipe-servings').value) : null,sourceUrl:field('recipe-source').value.trim(),ingredients,instructions:unchangedLines('instructions','recipe-instructions'),equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
-    await refreshApp(); showScreen('recipes');
+    await refreshApp(); if (!window.returnToKitchen?.()) showScreen('recipes');
 }
 async function removeRecipe(id) {
     const recipe = appRecipes.find(r=>r.id===id);
@@ -149,7 +159,7 @@ function renderRecipes() {
         return `<article class="recipe-card"><h3>${escapeHTML(recipe.name)}</h3><p class="muted">${escapeHTML(summary)} · ${recipe.draft?'Template':'Saved recipe'}${recipe.servings?` · ${escapeHTML(recipe.servings)} serving(s)`:''}</p>${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
         ${groups.map(g=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML(g.groupName || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML(g.quantity || '')}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const info=cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${item && item.restock!==false && s!=='good'?`<button type="button" class="secondary-button" data-action="add-shopping" data-id="${escapeHTML(id)}">+ Shop ${escapeHTML(item.name)}</button>`:''}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
         ${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.equipment?.length?`<h4>Equipment</h4><p class="recipe-text">${escapeHTML(asLines(recipe.equipment))}</p>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
-        <div class="recipe-actions"><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button><button class="danger-button" data-action="delete-recipe" data-id="${escapeHTML(recipe.id)}">Delete Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></article>`;
+        <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button><button class="danger-button" data-action="delete-recipe" data-id="${escapeHTML(recipe.id)}">Delete Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></article>`;
     }).join('') || '<p class="empty-state">No saved recipes yet.</p>';
 }
 function setupRecipeEditor() {
@@ -160,3 +170,6 @@ function setupRecipeEditor() {
         try {await saveRecipeEditor(event);} catch(error){console.error(error);alert('Unable to save recipe.');} finally{button.disabled=false;}
     });
 }
+
+// Reveal collapsed invalid controls before native form validation focuses them.
+document.addEventListener('invalid', e => {for(let node=e.target.parentElement;node;node=node.parentElement) if(node.tagName==='DETAILS') node.open=true;}, true);

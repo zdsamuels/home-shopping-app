@@ -48,6 +48,7 @@
     <!-- MAIN CONTENT -->
 
     <main id="app-content">
+<section class="card" id="kitchen-banner" hidden aria-label="Cooking in progress"><strong id="kitchen-banner-title"></strong><div id="kitchen-banner-timers"></div><button type="button" class="primary-button" id="kitchen-global-resume">Return to Cooking</button></section>
 
 
         <!-- HOME SCREEN -->
@@ -236,6 +237,7 @@
                  hidden>
 
             <h2>My Recipes</h2>
+<button type="button" class="secondary-button" id="kitchen-resume">Cooking Mode / Resume</button>
             <button type="button" class="primary-button" data-action="new-recipe">+ New Recipe</button>
 
             <div id="recipe-list">
@@ -273,15 +275,13 @@
   <h2 id="recipe-editor-title">Edit Recipe</h2>
   <form id="recipe-editor-form">
     <label for="recipe-name">Recipe name</label><input id="recipe-name" required>
-    <label for="recipe-description">Description</label><textarea id="recipe-description"></textarea>
     <label for="recipe-servings">Servings (optional)</label><input id="recipe-servings" type="number" min="1" step="1">
-    <label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://...">
-    <h3>Ingredients</h3><p class="muted">Each group requires one ingredient. Add alternatives for interchangeable items.</p>
+    <h3>Ingredients</h3><p class="muted">Tap an ingredient to change its quantity or alternatives.</p>
     <div id="recipe-editor-ingredients"></div>
     <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient</button>
-    <label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea>
-    <label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea>
-    <label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea>
+    <details class="compact-section"><summary>Cooking instructions</summary><label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea></details>
+    <details class="compact-section"><summary>Equipment</summary><label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea></details>
+    <details class="compact-section"><summary>Additional details</summary><label for="recipe-description">Description</label><textarea id="recipe-description"></textarea><label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://..."><label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea></details>
     <button type="submit" class="primary-button">Save Recipe</button>
     <button type="button" class="secondary-button" data-screen="recipes">Cancel</button>
   </form>
@@ -614,6 +614,7 @@
 
             <h2>Settings</h2>
 
+<section class="card"><h3>Cooking Alerts</h3><label for="cooking-alert-mode">Timer sound</label><select id="cooking-alert-mode"><option value="both">Chime and spoken announcement</option><option value="chime">Chime only</option><option value="voice">Spoken announcement only</option><option value="silent">Silent (visual only)</option></select><button type="button" class="secondary-button" id="cooking-alert-test">Test alert</button><p id="cooking-alert-status" role="status" class="muted"></p><p class="muted">Keep the app open and test sound on your device. Alerts are not guaranteed with the screen locked or app closed.</p></section>
 <!-- STORAGE LOCATION MANAGER -->
 
 <section class="card">
@@ -681,7 +682,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.2.0</p>
+<p>Home Shopping — Version 0.3.4</p>
                 <p>
                     Your information is stored locally
                     on this device.
@@ -703,6 +704,10 @@
 
         </section>
 
+<section id="kitchen-screen" class="screen" hidden>
+<p class="muted kitchen-section-label">Cooking Mode</p><p id="kitchen-message" role="status" class="muted"></p><div id="kitchen-content"></div>
+<button class="secondary-button" data-screen="recipes">Back to Recipes</button>
+</section>
     </main>
 
 
@@ -743,6 +748,7 @@
 
     <script src="app.js" defer></script>
     <script src="recipes.js" defer></script>
+    <script src="cooking.js" defer></script>
 
 </body>
 

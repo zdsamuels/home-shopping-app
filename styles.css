@@ -920,3 +920,41 @@ form .primary-button:last-child {
 .recipe-editor-check input {width:24px;height:24px;min-height:0;margin:0;accent-color:var(--primary);}
 #recipe-add-group {margin-bottom:20px;}
 .recipe-text {white-space:pre-wrap;overflow-wrap:anywhere;}
+/* Kitchen assistant */
+.kitchen-lane {min-width:0;border:1px solid var(--border);border-radius:12px;padding:14px;margin:12px 0;background:var(--surface);}
+.kitchen-lane legend {font-weight:600;color:var(--primary);}
+.kitchen-check {display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500;}
+.kitchen-check input {width:24px;height:24px;min-height:0;margin:0;flex-shrink:0;accent-color:var(--primary);}
+.kitchen-time-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;}
+.kitchen-time-grid input {min-width:0;}
+.kitchen-clock {font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;}
+#kitchen-content > button {margin:8px 0;width:100%;}
+#kitchen-live {color:var(--primary);font-weight:600;}
+
+/* Compact editors: native disclosure keeps inputs and unsaved values mounted. */
+.compact-section {border:1px solid var(--border);border-radius:12px;padding:0 12px;margin:0 0 12px;background:var(--surface);min-width:0;}
+.compact-section > summary {cursor:pointer;font-weight:600;color:var(--primary);padding:14px 0;min-height:48px;overflow-wrap:anywhere;}
+.compact-section[open] > summary {border-bottom:1px solid var(--border);margin-bottom:14px;}
+.compact-section[open] {padding-bottom:12px;}
+.compact-section > summary:focus-visible {outline:3px solid #397aab;outline-offset:3px;}
+#recipe-editor-form .primary-button {margin-top:16px;}
+.recipe-alternative select {min-height:44px;}
+#recipe-editor-form .compact-section textarea {margin-bottom:8px;}
+
+.kitchen-choice {margin: 10px 0;} .kitchen-choice > strong {display:block;margin-bottom:4px;} .kitchen-current-step {font-size:1.4rem;font-weight:600;} #kitchen-global-resume {width:100%;margin-bottom:16px;overflow-wrap:anywhere;} .kitchen-settings > summary {font-size:14px;}
+
+/* Glanceable kitchen timers */
+#kitchen-banner {padding:16px;} #kitchen-banner #kitchen-global-resume {margin:12px 0 0;} .banner-timer {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;} .banner-timer strong {font-size:clamp(1.5rem,5vw,2rem);font-variant-numeric:tabular-nums;} .kitchen-timer-card {text-align:center;} .kitchen-timer-card .kitchen-clock {font-size:clamp(2.5rem,9vw,3.5rem);} .kitchen-timer-card .recipe-actions {justify-content:center;} .timer-remove {background:transparent;border:0;color:var(--text-secondary);min-height:44px;text-decoration:underline;} .timer-expired {color:var(--danger);font-weight:700;} #kitchen-wake[aria-pressed=true] {background:var(--primary-light);border-color:var(--primary);} 
+
+/* v0.3.4: larger essentials, fewer decorative borders */
+#kitchen-content .compact-section,#recipe-editor-form .compact-section {border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;padding-left:0;padding-right:0;}
+#kitchen-content .compact-section > summary,#recipe-editor-form .compact-section > summary {font-size:17px;}
+#kitchen-content .kitchen-lane {border:0;border-bottom:1px solid var(--border);border-radius:0;background:transparent;padding:14px 0;}
+#kitchen-content .kitchen-clock {font-size:clamp(3rem,12vw,4.5rem);line-height:1.2;}
+#kitchen-content .kitchen-current-step {font-size:clamp(1.5rem,5vw,2rem);line-height:1.35;}
+#kitchen-content .kitchen-timer-card > strong,.banner-timer > span {font-size:18px;}
+#kitchen-banner {box-shadow:none;border:0;border-radius:0;border-bottom:1px solid var(--border);}
+.banner-timer strong {font-size:clamp(2rem,7vw,2.75rem);}
+#kitchen-content .kitchen-settings > summary {font-size:16px;}
+#kitchen-content .recipe-actions {gap:6px;}
+#cooking-alert-status:empty {display:none;}
