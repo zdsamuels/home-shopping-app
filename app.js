@@ -596,9 +596,8 @@ const items = getFilteredInventoryItems();
 
                 <div class="item-details">
 
-                    <div class="item-name">
-                        ${escapeHTML(item.name)}
-                    </div>
+                    <button type="button" class="item-name item-detail-link" data-action="edit-item" data-id="${escapeHTML(item.id)}">${escapeHTML(item.name)}</button>
+                    ${renderQuantity(item)}
 
                     <div class="item-meta">
                         ${escapeHTML(item.storage)}
@@ -989,9 +988,7 @@ function renderItems() {
 
             <div class="item-details">
 
-                <div class="item-name">
-                    ${escapeHTML(item.name)}
-                </div>
+                <button type="button" class="item-name item-detail-link" data-action="edit-item" data-id="${escapeHTML(item.id)}">${escapeHTML(item.name)}</button>
 
                 <div class="item-meta">
                     Store: ${escapeHTML(aisleFor(item))}
@@ -1543,7 +1540,10 @@ async function renderStorageLocations() {
 
 
 
+let editReturnScreen = "items";
+
 async function editItem(itemId) {
+    editReturnScreen = activeScreen === "inventory" ? "inventory" : "items";
 
     const item = itemFor(itemId);
 
@@ -1599,6 +1599,7 @@ async function editItem(itemId) {
             entry => entry.itemId === item.id
         );
 
+    populateItemExtras(item);
     showScreen("edit-item");
 
 }
@@ -1659,6 +1660,9 @@ async function handleEditItem(event) {
 
     }
 
+    const extras = readItemExtras();
+    if (!extras) return;
+
     // SAVE STORAGE LOCATION
 
     if (storage) {
@@ -1707,6 +1711,7 @@ async function handleEditItem(event) {
         name: name,
         category: category,
         storage: storage,
+        ...extras,
         storeLocations: storeLocations
 
     });
@@ -1743,7 +1748,7 @@ async function handleEditItem(event) {
 
     await refreshApp();
 
-    showScreen("items");
+    showScreen(editReturnScreen);
 
 }
 
@@ -1891,131 +1896,6 @@ async function handleQuickAdd(event) {
 // RECIPES
 // ========================================
 
-function renderRecipes() {
-
-    const container =
-        document.getElementById("recipe-list");
-
-    if (!appRecipes.length) {
-
-        container.innerHTML = `
-            <p class="empty-state">
-                No saved recipes yet.
-            </p>
-        `;
-
-        return;
-
-    }
-
-    container.innerHTML = appRecipes.map(recipe => {
-
-        const ingredients =
-            recipe.ingredients || [];
-
-        return `
-
-            <article class="recipe-card">
-
-                <h3>
-                    ${escapeHTML(recipe.name)}
-                </h3>
-
-                <p class="muted">
-                    ${recipe.draft
-                        ? "Editable recipe template"
-                        : "Saved recipe"}
-                </p>
-
-                ${ingredients.map(ingredient => {
-
-                    const item =
-                        itemFor(ingredient.itemId);
-
-                    const inventory =
-                        inventoryFor(ingredient.itemId);
-
-                    const status =
-                        inventory?.status || "unknown";
-
-                    const statusClass = {
-                        good: "success-text",
-                        low: "warning-text",
-                        out: "danger-text"
-                    }[status] || "muted";
-
-                    return `
-
-                        <div class="recipe-ingredient">
-
-                            <div class="item-details">
-
-                                <div class="item-name">
-                                    ${escapeHTML(
-                                        item?.name ||
-                                        ingredient.name
-                                    )}
-                                </div>
-
-                                <div class="item-meta">
-                                    ${escapeHTML(
-                                        aisleFor(item)
-                                    )}
-
-                                    ${ingredient.optional
-                                        ? " · Optional"
-                                        : ""}
-                                </div>
-
-                            </div>
-
-                            <strong class="${statusClass}">
-                                ${statusLabel(status)}
-                            </strong>
-
-                            ${status !== "good" &&
-                                item &&
-                                item.restock !== false
-                                ? `
-
-                                <button
-                                    class="secondary-button"
-                                    data-action="add-shopping"
-                                    data-id="${escapeHTML(item.id)}">
-                                    + Shop
-                                </button>
-
-                            ` : ""}
-
-                        </div>
-
-                    `;
-
-                }).join("")}
-
-                <br>
-
-                <button
-                    class="primary-button"
-                    data-action="shop-recipe"
-                    data-id="${escapeHTML(recipe.id)}">
-                    Add Missing Ingredients
-                </button>
-
-                <p class="muted">
-                    Items marked Low or Not checked
-                    can be reviewed individually.
-                </p>
-
-            </article>
-
-        `;
-
-    }).join("");
-
-}
-
-
 // ========================================
 // ACTION HANDLER
 // ========================================
@@ -2146,9 +2026,7 @@ case "delete-item": {
     if (!item) break;
 
     const usedInRecipes = appRecipes.filter(recipe =>
-        recipe.ingredients.some(
-            ingredient => ingredient.itemId === id
-        )
+        (recipe.ingredients || []).some(ingredient => ingredientIds(ingredient).includes(id))
     );
 
     if (usedInRecipes.length > 0) {
@@ -2265,48 +2143,24 @@ case "delete-item": {
                     }
 
 
-                    case "shop-recipe": {
-
-                        const recipe =
-                            appRecipes.find(
-                                item => item.id === id
-                            );
-
-                        if (!recipe) break;
-
-                        const missing =
-                            recipe.ingredients.filter(
-                                ingredient => {
-
-                                    const item =
-                                        itemFor(
-                                            ingredient.itemId
-                                        );
-
-                                    return (
-                                        !ingredient.optional &&
-                                        item &&
-                                        item.restock !== false &&
-                                        inventoryFor(item.id)
-                                            ?.status === "out"
-                                    );
-
-                                }
-                            );
-
-                        for (const ingredient of missing) {
-
-                            await addToShoppingList(
-                                ingredient.itemId
-                            );
-
-                        }
-
-                        showScreen("shopping");
-
+                    case "shop-recipe":
+                        await shopRecipe(id);
                         break;
-
-                    }
+                    case "new-recipe":
+                        openRecipeEditor();
+                        break;
+                    case "edit-recipe":
+                        openRecipeEditor(id);
+                        break;
+                    case "delete-recipe":
+                        await removeRecipe(id);
+                        break;
+                    case "quantity-adjust":
+                        await adjustItemQuantity(id, Number(button.dataset.delta));
+                        break;
+                    case "cancel-item-edit":
+                        showScreen(editReturnScreen);
+                        break;
 
                 }
 
@@ -2407,6 +2261,9 @@ async function initializeApp() {
 
 document.getElementById("inventory-search")
     .addEventListener("input", renderInventory);
+
+document.getElementById("item-search").addEventListener("input", renderItems);
+setupRecipeEditor();
 
 /* INVENTORY FILTER EVENTS */
 

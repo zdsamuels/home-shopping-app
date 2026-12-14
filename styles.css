@@ -902,3 +902,21 @@ form .primary-button:last-child {
     font-size: 14px;
     font-weight: 600;
 }
+
+/* Recipes and item details */
+.item-detail-link {border:0;background:transparent;color:var(--primary);text-align:left;padding:4px 0;min-height:44px;text-decoration:underline; text-underline-offset:3px;}
+.quantity-controls {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:4px 0;}
+.quantity-controls button {min-width:44px;min-height:44px;padding:4px 10px;}
+.item-extras,.ingredient-group,.cooking-method {min-width:0;border:1px solid var(--border);border-radius:12px;padding:12px;margin:0 0 16px;}
+.item-extras legend {font-weight:600;color:var(--primary);}
+.ingredient-group label,.cooking-method label {font-size:14px;}
+.recipe-alternative {display:flex;align-items:center;gap:8px;margin-bottom:10px;}
+.recipe-alternative select {flex:1;min-width:0;margin:0;}
+.recipe-alternative button {flex-shrink:0;}
+.recipe-actions {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;}
+.recipe-ingredient {flex-wrap:wrap;}
+.recipe-ingredient .item-details {min-width:150px;}
+.recipe-editor-check {display:flex;align-items:center;gap:10px;}
+.recipe-editor-check input {width:24px;height:24px;min-height:0;margin:0;accent-color:var(--primary);}
+#recipe-add-group {margin-bottom:20px;}
+.recipe-text {white-space:pre-wrap;overflow-wrap:anywhere;}

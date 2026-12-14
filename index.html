@@ -236,6 +236,7 @@
                  hidden>
 
             <h2>My Recipes</h2>
+            <button type="button" class="primary-button" data-action="new-recipe">+ New Recipe</button>
 
             <div id="recipe-list">
 
@@ -266,6 +267,25 @@
 
         </section>
 
+
+<!-- RECIPE EDITOR -->
+<section id="edit-recipe-screen" class="screen" hidden>
+  <h2 id="recipe-editor-title">Edit Recipe</h2>
+  <form id="recipe-editor-form">
+    <label for="recipe-name">Recipe name</label><input id="recipe-name" required>
+    <label for="recipe-description">Description</label><textarea id="recipe-description"></textarea>
+    <label for="recipe-servings">Servings (optional)</label><input id="recipe-servings" type="number" min="1" step="1">
+    <label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://...">
+    <h3>Ingredients</h3><p class="muted">Each group requires one ingredient. Add alternatives for interchangeable items.</p>
+    <div id="recipe-editor-ingredients"></div>
+    <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient</button>
+    <label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea>
+    <label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea>
+    <label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea>
+    <button type="submit" class="primary-button">Save Recipe</button>
+    <button type="button" class="secondary-button" data-screen="recipes">Cancel</button>
+  </form>
+</section>
 
 <!-- EDIT ITEM SCREEN -->
 
@@ -329,6 +349,18 @@
             <option value="unknown">Unknown</option>
         </select>
 
+        <fieldset class="item-extras">
+          <legend>Quantity (optional)</legend>
+          <label for="edit-count">Amount on hand (blank = not tracked)</label><input type="number" id="edit-count" min="0" step="any" inputmode="decimal">
+          <label for="edit-unit">Unit</label><input id="edit-unit" placeholder="e.g. bottles, boxes, rolls">
+          <label for="edit-count-kind">Count represents</label><select id="edit-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
+          <p class="muted">Quantity is independent of inventory status. Update counts manually after shopping or cooking.</p>
+        </fieldset>
+        <fieldset class="item-extras">
+          <legend>Cooking information (optional)</legend>
+          <div id="item-cooking-methods"></div>
+          <button type="button" class="secondary-button" id="add-cooking-method">+ Cooking Method</button>
+        </fieldset>
         <label class="checkbox-label">
             <input type="checkbox"
                    id="edit-item-shopping">
@@ -342,7 +374,7 @@
 
         <button type="button"
                 class="secondary-button"
-                data-screen="items">
+                data-action="cancel-item-edit">
             Cancel
         </button>
 
@@ -649,7 +681,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.1.2</p>
+<p>Home Shopping — Version 0.2.0</p>
                 <p>
                     Your information is stored locally
                     on this device.
@@ -710,6 +742,7 @@
     <script src="database.js" defer></script>
 
     <script src="app.js" defer></script>
+    <script src="recipes.js" defer></script>
 
 </body>
 
