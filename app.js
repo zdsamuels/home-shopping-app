@@ -203,6 +203,7 @@ async function refreshApp() {
     renderShoppingList();
     renderItems();
     renderRecipes();
+    renderAisleChoices();
 
 }
 
@@ -220,6 +221,7 @@ function showScreen(name) {
     if (!destination) return;
 
     activeScreen = name;
+    if (name === "aisles") renderAisleManager();
 
     document.querySelectorAll(".screen")
         .forEach(screen => {
@@ -723,6 +725,108 @@ async function addToShoppingList(itemId) {
 }
 
 
+// Store-specific aisle directory; stored alongside the existing store record.
+function aisleKey(value) { return typeof value === "string" ? value.trim().toLowerCase() : ""; }
+
+function knownAisles(store = appStore, items = appItems) {
+    if (!store) return [];
+    const rows = new Map();
+    const add = value => {
+        const key = aisleKey(value);
+        if (!key) return null;
+        if (!rows.has(key)) rows.set(key, {aisle:value.trim(), description:"", items:[], saved:false});
+        return rows.get(key);
+    };
+    for (const aisle of Array.isArray(store.aisleOrder) ? store.aisleOrder : []) add(aisle);
+    for (const entry of Array.isArray(store.aisleDescriptions) ? store.aisleDescriptions : []) {
+        const row = add(entry?.aisle);
+        if (row) { row.description = typeof entry.description === "string" ? entry.description : ""; row.saved = true; }
+    }
+    for (const item of items) {
+        const aisles = item.storeLocations?.[store.id];
+        if (!Array.isArray(aisles)) continue;
+        for (const aisle of aisles) {
+            const row = add(aisle);
+            if (row && item.name && !row.items.includes(item.name)) row.items.push(item.name);
+        }
+    }
+    return [...rows.values()].sort((a,b) => a.aisle.localeCompare(b.aisle,undefined,{numeric:true,sensitivity:"base"}));
+}
+function aisleDisplay(row) {
+    const heading = /^\d+$/.test(row.aisle) ? "Aisle "+row.aisle : row.aisle;
+    const examples = row.items.slice().sort((a,b)=>a.localeCompare(b)).slice(0,3).join(", ");
+    return heading + (row.description || examples ? " — "+(row.description || examples) : "");
+}
+function fillAisleSelect(id, rows, placeholder) {
+    const select = document.getElementById(id);
+    if (!select) return;
+    select.replaceChildren(new Option(placeholder,""));
+    for (const row of rows) select.add(new Option(aisleDisplay(row),row.aisle));
+}
+function renderAisleChoices() {
+    const rows = knownAisles();
+    fillAisleSelect("add-aisle-picker",rows,"Choose aisle…");
+    fillAisleSelect("edit-aisle-picker",rows,"Choose aisle…");
+}
+function selectAisleForManager(value) {
+    const row = knownAisles().find(r=>aisleKey(r.aisle)===aisleKey(value));
+    document.getElementById("aisle-name").value=row?.aisle||"";
+    document.getElementById("aisle-description").value=row?.description||"";
+    const examples=document.getElementById("aisle-examples");
+    examples.textContent=row?.items.length ? "Items here: "+row.items.slice().sort((a,b)=>a.localeCompare(b)).slice(0,8).join(", ")+(row.items.length>8?"…":""):"";
+    examples.hidden=!examples.textContent;
+    document.getElementById("aisle-remove").hidden=!row?.saved;
+}
+function renderAisleManager(selected="") {
+    document.getElementById("aisle-store-name").textContent=appStore?.name||"No store selected";
+    fillAisleSelect("aisle-existing",knownAisles(),"New aisle…");
+    const row=knownAisles().find(r=>aisleKey(r.aisle)===aisleKey(selected));
+    document.getElementById("aisle-existing").value=row?.aisle||"";
+    selectAisleForManager(row?.aisle||"");
+    document.getElementById("aisle-save-status").textContent="";
+}
+function aisleEntriesAfterEdit(store, aisle, description, remove=false) {
+    const key=aisleKey(aisle);
+    const existing=(Array.isArray(store.aisleDescriptions)?store.aisleDescriptions:[]).filter(r=>aisleKey(r?.aisle)!==key);
+    if (!remove) existing.push({aisle,description});
+    return existing;
+}
+function setupAisleDirectory() {
+    for (const [selectId,inputId] of [["add-aisle-picker","item-aisle"],["edit-aisle-picker","edit-item-aisle"]]) {
+        const select=document.getElementById(selectId);
+        select.addEventListener("change",()=>{
+            if (!select.value) return;
+            // One tap for the usual single aisle; the text field remains editable for multiple aisles.
+            document.getElementById(inputId).value=select.value;
+            select.value="";
+        });
+    }
+    const form=document.getElementById("aisle-directory-form"),select=document.getElementById("aisle-existing");
+    const name=document.getElementById("aisle-name"),description=document.getElementById("aisle-description");
+    const status=document.getElementById("aisle-save-status"),remove=document.getElementById("aisle-remove");
+    select.addEventListener("change",()=>{selectAisleForManager(select.value);status.textContent="";});
+    name.addEventListener("input",()=>{remove.hidden=aisleKey(name.value)!==aisleKey(select.value)||!knownAisles().some(r=>r.saved&&aisleKey(r.aisle)===aisleKey(select.value));});
+    let saving=false;
+    async function save(removeEntry=false) {
+        if(saving)return;
+        const aisle=name.value.trim(),desc=description.value.trim();
+        if(!appStore||!aisle||aisle.includes(",")){status.textContent="Enter one aisle number or section (no commas).";return;}
+        if(removeEntry&&aisleKey(aisle)!==aisleKey(select.value))return;
+        if(removeEntry&&!confirm("Remove this saved aisle description? Existing item assignments will stay unchanged."))return;
+        saving=true;const buttons=[...form.querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);
+        try {
+            const store=await getRecord("stores",appStore.id);
+            if(!store)throw Error("Store unavailable.");
+            await saveRecord("stores",{...store,aisleDescriptions:aisleEntriesAfterEdit(store,aisle,desc,removeEntry)});
+            await refreshApp();renderAisleManager(aisle);
+            status.textContent=removeEntry?"Description removed. Item assignments unchanged.":"Aisle saved.";
+        } catch(e){status.textContent="Unable to save aisle. Please try again.";console.error(e);}
+        finally{saving=false;buttons.forEach(b=>b.disabled=false);}
+    }
+    form.addEventListener("submit",e=>{e.preventDefault();save();});
+    remove.addEventListener("click",()=>save(true));
+}
+
 function aisleSortValue(aisle) {
 
     const order = appStore?.aisleOrder || [];
@@ -751,7 +855,7 @@ function renderShoppingList() {
 
     }
 
-    const groups = {};
+    const groups = Object.create(null);
 
     appShoppingList.forEach(entry => {
 
@@ -1602,6 +1706,7 @@ async function editItem(itemId) {
         );
 
     populateItemExtras(item);
+    renderAisleChoices();
     showScreen("edit-item");
 
 }
@@ -2258,6 +2363,7 @@ async function initializeApp() {
         setupNavigation();
 
         setupActions();
+        setupAisleDirectory();
 
         updateConnectionStatus();
 

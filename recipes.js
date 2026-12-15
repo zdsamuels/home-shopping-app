@@ -33,8 +33,16 @@ async function adjustItemQuantity(id, delta) {
 function appendCookingMethod(method = {}, container = "item-cooking-methods") {
     const row = document.createElement('fieldset');
     row.className = 'cooking-method';
-    row.innerHTML = `<legend>Cooking method</legend><label>Method<input class="method-name" placeholder="e.g. Boil" value="${escapeHTML(method.method || '')}"></label><label>Preparation minutes<input class="method-prep" type="number" min="0" step="any" value="${escapeHTML(method.prepMinutes ?? '')}"></label><label>Minimum cooking minutes<input class="method-min" type="number" min="0" step="any" value="${escapeHTML(method.minMinutes ?? '')}"></label><label>Maximum cooking minutes (optional)<input class="method-max" type="number" min="0" step="any" value="${escapeHTML(method.maxMinutes ?? '')}"></label><label>Temperature (optional, include unit)<input class="method-temp" value="${escapeHTML(method.temperature || '')}"></label><label>Package instructions / notes<textarea class="method-notes">${escapeHTML(method.notes || '')}</textarea></label><button type="button" class="danger-button">Remove Method</button>`;
-    row.querySelector('button').addEventListener('click',()=>row.remove());
+    row.innerHTML = `<legend>Cooking method</legend><label>Method<input class="method-name" placeholder="e.g. Boil" value="${escapeHTML(method.method || '')}"></label><label>Preparation minutes<input class="method-prep" type="number" min="0" step="any" value="${escapeHTML(method.prepMinutes ?? '')}"></label><label>Minimum cooking minutes<input class="method-min" type="number" min="0" step="any" value="${escapeHTML(method.minMinutes ?? '')}"></label><label>Maximum cooking minutes (optional)<input class="method-max" type="number" min="0" step="any" value="${escapeHTML(method.maxMinutes ?? '')}"></label><label>Temperature (optional, include unit)<input class="method-temp" value="${escapeHTML(method.temperature || '')}"></label><label>Package instructions / notes<textarea class="method-notes">${escapeHTML(method.notes || '')}</textarea></label><details class="compact-section"><summary>Cooking stages (optional)</summary><p class="muted">Add stages for flipping, stirring or other actions. Stage durations replace the minimum and maximum for this method unless a recipe has a specific cooking time. Start each next stage yourself.</p><div class="method-stage-list"></div><button type="button" class="secondary-button method-add-stage">+ Add stage</button></details><button type="button" class="danger-button">Remove Method</button>`;
+    row.querySelector('.danger-button').addEventListener('click',()=>row.remove());
+    const stageList = row.querySelector('.method-stage-list');
+    const appendStage = (stage = {}) => {
+        const el = document.createElement('div'); el.className='method-stage';
+        el.innerHTML = `<label>Minutes<input type="number" min="0.01" max="1440" step="any" class="stage-minutes" value="${escapeHTML(stage.minutes??'')}"></label><label>Announce when finished<input class="stage-action" placeholder="e.g. Time to flip the chicken" value="${escapeHTML(stage.action||'')}"></label><button type="button" class="timer-remove">Remove stage</button>`;
+        el.querySelector('button').addEventListener('click',()=>el.remove());stageList.append(el);
+    };
+    (Array.isArray(method.stages)?method.stages:[]).forEach(appendStage);
+    row.querySelector('.method-add-stage').addEventListener('click',()=>appendStage());
     field(container).append(row);
 }
 function populateItemExtras(item) {
@@ -51,19 +59,26 @@ function readItemExtras(prefix = 'edit') {
     for (const row of field(prefix === 'edit' ? 'item-cooking-methods' : 'quick-cooking-methods').querySelectorAll('.cooking-method')) {
         const v = cls => row.querySelector(cls).value.trim();
         const number = cls => v(cls) === '' ? null : Number(v(cls));
+        const stages = [];
+        for (const el of row.querySelectorAll('.method-stage')) {
+            const raw=el.querySelector('.stage-minutes').value, action=el.querySelector('.stage-action').value.trim();
+            if (!raw || !Number.isFinite(Number(raw)) || Number(raw)<0.01 || Number(raw)>1440) { alert('Enter a positive duration for each cooking stage, or remove the unused stage.'); return null; }
+            stages.push({minutes:Number(raw),action});
+        }
+        if (stages.reduce((n,x)=>n+x.minutes,0)>1440) {alert('Total stage time must be at most 1440 minutes.');return null;}
         const method = v('.method-name'), prepMinutes = number('.method-prep'), minMinutes = number('.method-min'), maxMinutes = number('.method-max'), temperature = v('.method-temp'), notes = v('.method-notes');
-        if (!method && prepMinutes === null && minMinutes === null && maxMinutes === null && !temperature && !notes) continue;
+        if (!method && prepMinutes === null && minMinutes === null && maxMinutes === null && !temperature && !notes && !stages.length) continue;
         if (!method || [prepMinutes,minMinutes,maxMinutes].some(n => n !== null && (!Number.isFinite(n) || n < 0)) || (maxMinutes !== null && (minMinutes === null || maxMinutes < minMinutes))) {
             alert('Enter a method name and valid cooking times. The maximum cannot be less than the minimum.'); return null;
         }
-        cookingMethods.push({method,prepMinutes,minMinutes,maxMinutes,temperature,notes});
+        cookingMethods.push({method,prepMinutes,minMinutes,maxMinutes,temperature,notes,...(stages.length?{stages}: {})});
     }
     if (count !== '' && (!Number.isFinite(Number(count)) || Number(count)<0)) {alert('Enter a nonnegative quantity.');return null;}
     return {quantityTracking:{count:count === '' ? null : Number(count),unit:field(prefix+'-unit').value.trim(),kind:field(prefix+'-count-kind').value},cookingMethods};
 }
 function cookingSummary(item) {
     return (Array.isArray(item?.cookingMethods) ? item.cookingMethods : []).map(m => {
-        const time = m.minMinutes == null ? '' : `${m.minMinutes}${m.maxMinutes != null && m.maxMinutes !== m.minMinutes ? '–'+m.maxMinutes : ''} min`;
+        const time = Array.isArray(m.stages)&&m.stages.length ? `${m.stages.reduce((n,x)=>n+Number(x.minutes),0)} min · ${m.stages.length} stages` : m.minMinutes == null ? '' : `${m.minMinutes}${m.maxMinutes != null && m.maxMinutes !== m.minMinutes ? '–'+m.maxMinutes : ''} min`;
         return [m.method,time,m.temperature,m.prepMinutes != null ? `prep ${m.prepMinutes} min` : '',m.notes].filter(Boolean).join(' · ');
     }).join('\n');
 }

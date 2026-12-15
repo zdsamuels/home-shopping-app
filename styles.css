@@ -982,3 +982,7 @@ form .primary-button:last-child {
 
 .sync-choice {display:flex;align-items:center;gap:10px;margin:12px 0;font-weight:600;}
 .sync-choice input[type=checkbox] {width:22px;height:22px;flex:0 0 auto;}
+
+.recommended-timer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;} #kitchen-content .recommended-timer .kitchen-clock{font-size:2rem;} .recommended-timer > div{flex:1;min-width:120px;overflow-wrap:anywhere;} .recommended-timer button{flex-shrink:0;} .method-stage{padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:12px;} .kitchen-clock{overflow-wrap:anywhere;}
+
+.recommended-timer[hidden], #kitchen-suggestions[hidden] {display:none!important;}
