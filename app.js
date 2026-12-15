@@ -1748,7 +1748,8 @@ async function handleEditItem(event) {
 
     await refreshApp();
 
-    showScreen(editReturnScreen);
+    if (event.submitter?.value === 'recipe') openItemRecipePicker(itemId, editReturnScreen);
+    else showScreen(editReturnScreen);
 
 }
 
@@ -1782,6 +1783,14 @@ async function handleQuickAdd(event) {
             .value;
 
     if (!name) return;
+    const extras = readItemExtras('add');
+    if (!extras) return;
+    const existing = await findItemByName(name);
+    // Blank optional fields must not erase an existing item's saved details.
+    const extraPatch = {};
+    if (extras.quantityTracking.count !== null || extras.quantityTracking.unit) extraPatch.quantityTracking = extras.quantityTracking;
+    if (extras.cookingMethods.length) extraPatch.cookingMethods = extras.cookingMethods;
+    if (existing && Object.keys(extraPatch).length && !confirm('This item already exists. Update its entered quantity or cooking information?')) return;
 
     if (storage) {
 
@@ -1807,7 +1816,7 @@ async function handleQuickAdd(event) {
 
     }
 
-    let item = await findItemByName(name);
+    let item = existing;
 
     if (!item) {
 
@@ -1817,6 +1826,7 @@ async function handleQuickAdd(event) {
             category: category || "Uncategorized",
             storage: storage,
             notes: "",
+            ...extraPatch,
             trackInventory: true,
             restock: true,
 
@@ -1838,7 +1848,7 @@ async function handleQuickAdd(event) {
 
         });
 
-    } else if (aisle || category || storage) {
+    } else if (aisle || category || storage || Object.keys(extraPatch).length) {
 
         const storeLocations = {
             ...item.storeLocations
@@ -1856,6 +1866,7 @@ async function handleQuickAdd(event) {
         item = await saveRecord("items", {
 
             ...item,
+            ...extraPatch,
 
             category: category || item.category,
             storage: storage || item.storage,
@@ -1879,14 +1890,14 @@ async function handleQuickAdd(event) {
     }
 
     event.target.reset();
+    document.getElementById("quick-cooking-methods").replaceChildren();
+    event.target.querySelectorAll("details").forEach(d=>d.open=false);
 
     await refreshApp();
 
-    showScreen(
-        destination === "database"
-            ? "items"
-            : destination
-    );
+    const next = destination === "database" ? "items" : destination;
+    if (event.submitter?.value === "recipe") openItemRecipePicker(item.id, next);
+    else showScreen(next);
 
 }
 
@@ -2301,6 +2312,10 @@ document.getElementById("clear-inventory-filters")
 document.getElementById("add-item-form")
     .addEventListener("submit", async event => {
 
+        event.preventDefault();
+        const buttons = [...event.currentTarget.querySelectorAll('button[type="submit"]')];
+        if (buttons.some(b=>b.disabled)) return;
+        buttons.forEach(b=>b.disabled=true);
         try {
 
             await handleQuickAdd(event);
@@ -2311,13 +2326,17 @@ document.getElementById("add-item-form")
 
             alert("Unable to save the item.");
 
-        }
+        } finally { buttons.forEach(b=>b.disabled=false); }
 
     });
 
 document.getElementById("edit-item-form")
     .addEventListener("submit", async event => {
 
+        event.preventDefault();
+        const buttons = [...event.currentTarget.querySelectorAll('button[type="submit"]')];
+        if (buttons.some(b=>b.disabled)) return;
+        buttons.forEach(b=>b.disabled=true);
         try {
 
             await handleEditItem(event);
@@ -2328,7 +2347,7 @@ document.getElementById("edit-item-form")
 
             alert("Unable to save changes.");
 
-        }
+        } finally { buttons.forEach(b=>b.disabled=false); }
 
     });
 

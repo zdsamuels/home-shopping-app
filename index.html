@@ -272,6 +272,14 @@
         </section>
 
 
+<section id="item-recipe-screen" class="screen" hidden>
+<h2>Add to Recipe</h2><p id="item-recipe-name"></p>
+<form id="item-recipe-form">
+<label for="item-recipe-choice">Choose a recipe</label><select id="item-recipe-choice" required></select>
+<div id="item-recipe-placement" hidden><label for="item-recipe-group">Add as</label><select id="item-recipe-group"></select></div>
+<button type="submit" class="primary-button">Continue</button>
+<button type="button" class="secondary-button" id="item-recipe-cancel">Cancel</button>
+</form></section>
 <!-- RECIPE EDITOR -->
 <section id="edit-recipe-screen" class="screen" hidden>
   <h2 id="recipe-editor-title">Edit Recipe</h2>
@@ -374,6 +382,7 @@
                 class="primary-button">
             Save Changes
         </button>
+        <button type="submit" class="secondary-button" value="recipe">Save &amp; Add to Recipe</button>
 
         <button type="button"
                 class="secondary-button"
@@ -459,12 +468,23 @@
 
                 </select>
 
+        <details class="compact-section"><summary>Quantity (optional)</summary>
+          <label for="add-count">Amount on hand (blank = not tracked)</label><input type="number" id="add-count" min="0" step="any" inputmode="decimal">
+          <label for="add-unit">Unit</label><input id="add-unit" placeholder="e.g. bottles, boxes, rolls">
+          <label for="add-count-kind">Count represents</label><select id="add-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
+          <p class="muted">Quantity is independent of inventory status. Update counts manually after shopping or cooking.</p>
+        </details>
+        <details class="compact-section"><summary>Cooking information (optional)</summary>
+          <div id="quick-cooking-methods"></div>
+          <button type="button" class="secondary-button" id="quick-add-cooking-method">+ Cooking Method</button>
+        </details>
                 <button type="submit"
                         class="primary-button">
 
                     Save Item
 
                 </button>
+                <button type="submit" class="secondary-button" value="recipe">Save &amp; Add to Recipe</button>
 
             </form>
 
@@ -685,7 +705,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.3.5</p>
+<p>Home Shopping — Version 0.3.6</p>
                 <p>
                     Your information is stored locally
                     on this device.

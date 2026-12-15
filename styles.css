@@ -970,3 +970,6 @@ form .primary-button:last-child {
 .recipe-library-body {padding:14px 16px 16px;border-top:1px solid var(--border);}
 .recipe-library-card > summary:focus-visible {outline:3px solid #397aab;outline-offset:-4px;}
 .recipe-delete {display:block;margin-top:24px;}
+
+/* Workflow improvements */
+.search-clear-wrap {position:relative;margin-bottom:18px;} .search-clear-wrap input {margin:0;padding-right:52px;} .search-clear-wrap input::-webkit-search-cancel-button {display:none;} .search-clear {position:absolute;right:3px;top:2px;width:44px;height:44px;border:0;background:transparent;color:var(--text-secondary);font-size:26px;line-height:1;} #add-item-form .compact-section {border:0;border-bottom:1px solid var(--border);border-radius:0;padding-left:0;padding-right:0;} #add-item-form button[value=recipe] {width:100%;margin-top:8px;} #edit-item-form button[value=recipe] {margin-bottom:10px;}

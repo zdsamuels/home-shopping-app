@@ -30,12 +30,12 @@ async function adjustItemQuantity(id, delta) {
     if (!q) return;
     await saveRecord('items', {...item, quantityTracking:{...q, count:Math.max(0, Math.round((q.count+delta)*1e8)/1e8)}});
 }
-function appendCookingMethod(method = {}) {
+function appendCookingMethod(method = {}, container = "item-cooking-methods") {
     const row = document.createElement('fieldset');
     row.className = 'cooking-method';
     row.innerHTML = `<legend>Cooking method</legend><label>Method<input class="method-name" placeholder="e.g. Boil" value="${escapeHTML(method.method || '')}"></label><label>Preparation minutes<input class="method-prep" type="number" min="0" step="any" value="${escapeHTML(method.prepMinutes ?? '')}"></label><label>Minimum cooking minutes<input class="method-min" type="number" min="0" step="any" value="${escapeHTML(method.minMinutes ?? '')}"></label><label>Maximum cooking minutes (optional)<input class="method-max" type="number" min="0" step="any" value="${escapeHTML(method.maxMinutes ?? '')}"></label><label>Temperature (optional, include unit)<input class="method-temp" value="${escapeHTML(method.temperature || '')}"></label><label>Package instructions / notes<textarea class="method-notes">${escapeHTML(method.notes || '')}</textarea></label><button type="button" class="danger-button">Remove Method</button>`;
     row.querySelector('button').addEventListener('click',()=>row.remove());
-    field('item-cooking-methods').append(row);
+    field(container).append(row);
 }
 function populateItemExtras(item) {
     const q = quantityInfo(item);
@@ -43,12 +43,12 @@ function populateItemExtras(item) {
     field('edit-unit').value = item.quantityTracking?.unit || '';
     field('edit-count-kind').value = item.quantityTracking?.kind === 'spare' ? 'spare' : 'total';
     field('item-cooking-methods').replaceChildren();
-    (Array.isArray(item.cookingMethods) ? item.cookingMethods : []).forEach(appendCookingMethod);
+    (Array.isArray(item.cookingMethods) ? item.cookingMethods : []).forEach(method => appendCookingMethod(method));
 }
-function readItemExtras() {
-    const count = field('edit-count').value;
+function readItemExtras(prefix = 'edit') {
+    const count = field(prefix+'-count').value;
     const cookingMethods = [];
-    for (const row of field('item-cooking-methods').querySelectorAll('.cooking-method')) {
+    for (const row of field(prefix === 'edit' ? 'item-cooking-methods' : 'quick-cooking-methods').querySelectorAll('.cooking-method')) {
         const v = cls => row.querySelector(cls).value.trim();
         const number = cls => v(cls) === '' ? null : Number(v(cls));
         const method = v('.method-name'), prepMinutes = number('.method-prep'), minMinutes = number('.method-min'), maxMinutes = number('.method-max'), temperature = v('.method-temp'), notes = v('.method-notes');
@@ -59,7 +59,7 @@ function readItemExtras() {
         cookingMethods.push({method,prepMinutes,minMinutes,maxMinutes,temperature,notes});
     }
     if (count !== '' && (!Number.isFinite(Number(count)) || Number(count)<0)) {alert('Enter a nonnegative quantity.');return null;}
-    return {quantityTracking:{count:count === '' ? null : Number(count),unit:field('edit-unit').value.trim(),kind:field('edit-count-kind').value},cookingMethods};
+    return {quantityTracking:{count:count === '' ? null : Number(count),unit:field(prefix+'-unit').value.trim(),kind:field(prefix+'-count-kind').value},cookingMethods};
 }
 function cookingSummary(item) {
     return (Array.isArray(item?.cookingMethods) ? item.cookingMethods : []).map(m => {
@@ -190,6 +190,7 @@ function setupRecipeEditor() {
     });
     field('recipe-add-group').addEventListener('click',()=>appendIngredientGroup());
     field('add-cooking-method').addEventListener('click',()=>appendCookingMethod());
+    setupItemRecipeWorkflow();
     field('recipe-editor-form').addEventListener('submit',async event=>{
         event.preventDefault(); const button=event.target.querySelector('button[type=submit]'); if(button.disabled)return; button.disabled=true;
         try {await saveRecipeEditor(event);} catch(error){console.error(error);alert('Unable to save recipe.');} finally{button.disabled=false;}
@@ -198,3 +199,58 @@ function setupRecipeEditor() {
 
 // Reveal collapsed invalid controls before native form validation focuses them.
 document.addEventListener('invalid', e => {for(let node=e.target.parentElement;node;node=node.parentElement) if(node.tagName==='DETAILS') node.open=true;}, true);
+
+// Item-to-recipe workflow uses the existing editor; no recipe is saved until confirmed there.
+let recipeLinkItem = null, recipeLinkReturn = 'items';
+function openItemRecipePicker(itemId, returnScreen) {
+    const item = itemFor(itemId); if (!item) return;
+    recipeLinkItem = itemId; recipeLinkReturn = returnScreen;
+    field('item-recipe-name').textContent = item.name;
+    const choice = field('item-recipe-choice');
+    choice.replaceChildren(new Option('Choose recipe…',''), new Option('+ Create New Recipe','__new__'));
+    [...appRecipes].sort((a,b)=>a.name.localeCompare(b.name)).forEach(r=>choice.add(new Option(r.name,r.id)));
+    choice.value = ''; updateItemRecipePlacement(); showScreen('item-recipe');
+}
+function updateItemRecipePlacement() {
+    const recipe = appRecipes.find(r=>r.id===field('item-recipe-choice').value);
+    const group = field('item-recipe-group'); group.replaceChildren(new Option('New ingredient','new'));
+    field('item-recipe-placement').hidden = !recipe;
+    if (!recipe) return;
+    (recipe.ingredients || []).forEach((g,i)=>{
+        const ids = ingredientIds(g);
+        if (ids.length && !ids.includes(recipeLinkItem)) group.add(new Option('Alternative to '+(g.groupName || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' / ')),String(i)));
+    });
+}
+function setupItemRecipeWorkflow() {
+    field('quick-add-cooking-method').addEventListener('click',()=>appendCookingMethod({},'quick-cooking-methods'));
+    field('item-recipe-choice').addEventListener('change',updateItemRecipePlacement);
+    field('item-recipe-cancel').addEventListener('click',()=>showScreen(recipeLinkReturn));
+    field('item-recipe-form').addEventListener('submit',event=>{
+        event.preventDefault();
+        const id=field('item-recipe-choice').value, item=itemFor(recipeLinkItem);
+        if (!item || !id) return;
+        const recipe=appRecipes.find(r=>r.id===id);
+        if (id!=='__new__' && !recipe) return;
+        if (recipe?.ingredients?.some(g=>ingredientIds(g).includes(item.id))) {alert('This item is already in that recipe. Open the recipe to change its placement.');return;}
+        const placement=field('item-recipe-group').value;
+        openRecipeEditor(recipe?.id);
+        if (recipe && placement!=='new') {
+            const group=field('recipe-editor-ingredients').children[Number(placement)];
+            if (!group) return;
+            appendAlternative(group,item.id); group.open=true; updateIngredientSummary(group);
+        } else appendIngredientGroup({itemId:item.id,name:item.name});
+        field('recipe-delete').hidden=true;
+    });
+    // An explicit cross-browser clear button; dispatch the normal input event to preserve filters.
+    document.querySelectorAll('input[type="search"]').forEach(input=>{
+        const wrap=document.createElement('div');wrap.className='search-clear-wrap';
+        input.before(wrap);wrap.append(input);
+        const button=document.createElement('button');button.type='button';button.className='search-clear';button.textContent='×';button.setAttribute('aria-label','Clear '+(input.placeholder || 'search'));
+        wrap.append(button);
+        const sync=()=>{button.hidden=!input.value;};
+        input.addEventListener('input',sync);sync();
+        button.addEventListener('click',()=>{input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));input.focus();});
+        // Programmatic resets (e.g. inventory Clear Filters) do not dispatch input.
+        document.addEventListener('click',()=>queueMicrotask(sync));
+    });
+}
