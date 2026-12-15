@@ -240,6 +240,7 @@
 <button type="button" class="secondary-button" id="kitchen-resume">Cooking Mode / Resume</button>
             <button type="button" class="primary-button" data-action="new-recipe">+ New Recipe</button>
 
+            <button type="button" class="secondary-button" id="recipe-import-open">Import Recipe</button>
             <label for="recipe-search" class="muted">Find a recipe</label>
             <input type="search" id="recipe-search" placeholder="Search recipes...">
             <div id="recipe-list">
@@ -280,15 +281,40 @@
 <button type="submit" class="primary-button">Continue</button>
 <button type="button" class="secondary-button" id="item-recipe-cancel">Cancel</button>
 </form></section>
+<!-- PASTE RECIPE IMPORT -->
+<section id="import-recipe-screen" class="screen" hidden>
+  <h2>Import Recipe</h2>
+  <p class="muted">Paste the original recipe. Nothing is saved until you review and confirm.</p>
+  <form id="recipe-import-paste">
+    <label for="import-title">Recipe name</label><input id="import-title" required maxlength="200">
+    <label for="import-source">Original recipe link (optional)</label><input id="import-source" type="url" placeholder="https://...">
+    <label for="import-ingredients">Ingredients (one per line)</label><textarea id="import-ingredients" rows="7" required maxlength="20000" placeholder="2 cups pasta sauce&#10;1 box spaghetti"></textarea>
+    <label for="import-instructions">Original instructions</label><textarea id="import-instructions" rows="7" maxlength="50000"></textarea>
+    <button type="submit" class="primary-button">Review Ingredients</button>
+    <button type="button" class="secondary-button" id="recipe-import-cancel">Cancel</button>
+  </form>
+  <form id="recipe-import-review" hidden>
+    <p id="import-review-title"></p>
+    <p class="muted">Tap an ingredient to review its match, create items, or edit details. Repeated ingredients share the same inventory match, with separate amounts. No timers are inferred.</p>
+    <div id="import-review-rows"></div>
+    <details class="compact-section"><summary>Original instructions</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
+    <p id="import-message" role="status" aria-live="polite"></p>
+    <button type="submit" class="primary-button">Save Imported Recipe</button>
+    <button type="button" class="secondary-button" id="import-back">Back to pasted text</button>
+    <button type="button" class="secondary-button" id="import-review-cancel">Cancel</button>
+  </form>
+</section>
 <!-- RECIPE EDITOR -->
 <section id="edit-recipe-screen" class="screen" hidden>
   <h2 id="recipe-editor-title">Edit Recipe</h2>
   <form id="recipe-editor-form">
     <label for="recipe-name">Recipe name</label><input id="recipe-name" required>
     <label for="recipe-servings">Servings (optional)</label><input id="recipe-servings" type="number" min="1" step="1">
-    <h3>Ingredients</h3><p class="muted">Tap an ingredient to change its quantity or alternatives.</p>
+    <h3>Ingredients</h3><p class="muted">Choose one for alternatives, or include all for ingredients that go together.</p>
+    <button type="button" class="secondary-button" id="recipe-reorder-toggle" aria-pressed="false" hidden>Reorder groups</button>
+    <p id="recipe-reorder-status" class="muted" role="status" aria-live="polite"></p>
     <div id="recipe-editor-ingredients"></div>
-    <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient</button>
+    <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient Group</button>
     <details class="compact-section"><summary>Cooking instructions</summary><label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea></details>
     <details class="compact-section"><summary>Equipment</summary><label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea></details>
     <details class="compact-section"><summary>Additional details</summary><label for="recipe-description">Description</label><textarea id="recipe-description"></textarea><label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://..."><label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea></details>
@@ -753,7 +779,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.4.2</p>
+<p>Home Shopping — Version 0.4.7</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
