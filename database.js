@@ -187,6 +187,7 @@ function saveRecord(storeName, record) {
         store.put(updatedRecord);
 
         transaction.oncomplete = () => {
+            window.cloudLocalChanged?.();
             resolve(updatedRecord);
         };
 
@@ -221,6 +222,7 @@ function deleteRecord(storeName, id) {
         store.delete(id);
 
         transaction.oncomplete = () => {
+            window.cloudLocalChanged?.();
             resolve(true);
         };
 

@@ -337,12 +337,14 @@ function updateConnectionStatus() {
 
     if (navigator.onLine) {
 
-        element.textContent = "Online • Local storage";
+        const label = window.cloudConnectionLabel?.() || "Online • Local storage";
+        if (element.textContent !== label) element.textContent = label;
         element.className = "online";
 
     } else {
 
-        element.textContent = "Offline • Local storage";
+        const label = window.cloudConnectionLabel?.() || "Offline • Local storage";
+        if (element.textContent !== label) element.textContent = label;
         element.className = "offline";
 
     }
@@ -939,7 +941,7 @@ async function finishShopping() {
 
         }
 
-        transaction.oncomplete = resolve;
+        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
 
         transaction.onerror = () =>
             reject(transaction.error);
@@ -1097,7 +1099,7 @@ async function handleBulkStorageMove(event) {
 
         });
 
-        transaction.oncomplete = () => resolve();
+        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
 
         transaction.onerror = () =>
             reject(transaction.error);
@@ -1383,7 +1385,7 @@ async function renameStorageLocation(oldName) {
 
         });
 
-        transaction.oncomplete = () => resolve();
+        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
 
         transaction.onerror = () =>
             reject(transaction.error);
@@ -1453,7 +1455,7 @@ async function removeStorageLocation(name) {
 
         });
 
-        transaction.oncomplete = () => resolve();
+        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
 
         transaction.onerror = () =>
             reject(transaction.error);
@@ -2104,7 +2106,7 @@ case "delete-item": {
 
         transaction.objectStore("items").delete(id);
 
-        transaction.oncomplete = () => resolve();
+        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
 
         transaction.onerror = () =>
             reject(transaction.error);
@@ -2444,6 +2446,7 @@ document.getElementById("bulk-storage-form")
 showScreen("home");
 
 console.log("Home Shopping App is ready.");
+window.dispatchEvent(new Event("home-shopping-ready"));
 
 
 
@@ -2599,6 +2602,7 @@ document.addEventListener("DOMContentLoaded", () => {
         );
 
         if (!confirmed) return;
+        if (window.beginCloudBackupRestore && !await window.beginCloudBackupRestore()) { alert("Cloud sync is busy. Please try again shortly."); return; }
 
         restoreButton.disabled = true;
         exportButton.disabled = true;
@@ -2639,6 +2643,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         } finally {
 
+            window.endCloudBackupRestore?.();
             exportButton.disabled = false;
 
             fileInput.disabled = false;

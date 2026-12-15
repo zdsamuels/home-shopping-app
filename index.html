@@ -664,16 +664,18 @@
                 <form id="sync-login-form" class="sync-form">
                     <label for="sync-email">Email</label><input id="sync-email" type="email" autocomplete="username" required>
                     <label for="sync-password">Password</label><input id="sync-password" type="password" autocomplete="current-password" required>
+                    <label class="sync-choice"><input id="sync-remember" type="checkbox"> Keep me signed in on this private device</label>
                     <button type="submit" class="primary-button">Sign in</button>
                 </form>
                 <div id="sync-controls" hidden>
                     <p id="sync-summary" class="muted">Check cloud to see the latest saved version.</p>
+                    <label class="sync-choice"><input id="sync-auto" type="checkbox"> Automatic sync</label>
                     <button type="button" class="secondary-button" id="sync-check">Check cloud</button>
                     <button type="button" class="primary-button" id="sync-upload" disabled>Upload this device</button>
                     <button type="button" class="secondary-button" id="sync-download" disabled>Download to this device</button>
                     <button type="button" class="secondary-button" id="sync-export" disabled>Save cloud backup file</button>
                     <button type="button" class="secondary-button" id="sync-logout">Sign out</button>
-                    <p class="muted">Manual transfers only. Download replaces local data; it does not merge changes. Finish cooking before transferring.</p>
+                    <p class="muted">Automatic sync runs while the app is open and connected. Local changes work offline. If both copies change, sync pauses. Manual download replaces local data; it does not merge changes. Cooking sessions stay on this device.</p>
                 </div>
                 <p id="sync-status" role="status" aria-live="polite"></p>
             </section>
@@ -724,7 +726,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.4.0</p>
+<p>Home Shopping — Version 0.4.1</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
