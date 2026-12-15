@@ -659,30 +659,19 @@ async function updateSetting(key, value) {
 // ========================================
 
 async function exportDatabase() {
-
-    const backup = {
-
-        app: "Home Shopping App",
-
-        databaseVersion: DB_VERSION,
-
-        exportedAt: new Date().toISOString(),
-
-        data: {}
-
-    };
-
     const storeNames = Array.from(db.objectStoreNames);
-
-    for (const storeName of storeNames) {
-
-        backup.data[storeName] =
-            await getAllRecords(storeName);
-
-    }
-
-    return backup;
-
+    return new Promise((resolve, reject) => {
+        const backup = { app: "Home Shopping App", databaseVersion: DB_VERSION,
+            exportedAt: new Date().toISOString(), data: {} };
+        const transaction = db.transaction(storeNames, "readonly");
+        transaction.oncomplete = () => resolve(backup);
+        transaction.onabort = () => reject(transaction.error || new Error("Backup failed."));
+        transaction.onerror = () => reject(transaction.error || new Error("Backup failed."));
+        for (const name of storeNames) {
+            const request = transaction.objectStore(name).getAll();
+            request.onsuccess = () => { backup.data[name] = request.result; };
+        }
+    });
 }
 
 
@@ -725,7 +714,7 @@ async function downloadDatabaseBackup() {
 // RESTORE DATABASE FROM BACKUP
 // ========================================
 
-async function restoreDatabaseBackup(backup) {
+async function restoreDatabaseBackup(backup, expectedLocal = null) {
 
     // Validate the backup before changing anything.
 
@@ -810,53 +799,36 @@ async function restoreDatabaseBackup(backup) {
     // If anything fails, the transaction rolls back.
 
     return new Promise((resolve, reject) => {
-
-        const transaction = db.transaction(
-            storeNames,
-            "readwrite"
-        );
-
-        transaction.oncomplete = () => {
-            resolve(true);
-        };
-
-        transaction.onerror = () => {
-            reject(
-                transaction.error ||
-                new Error("Restore failed.")
-            );
-        };
-
-        transaction.onabort = () => {
-            reject(
-                transaction.error ||
-                new Error("Restore cancelled.")
-            );
-        };
-
-        try {
-
-            for (const storeName of storeNames) {
-
-                const store =
-                    transaction.objectStore(storeName);
-
-                store.clear();
-
-                for (
-                    const record of backup.data[storeName]
-                ) {
-                    store.put(record);
+        const transaction = db.transaction(storeNames, "readwrite");
+        let reason = null;
+        transaction.oncomplete = () => resolve(true);
+        transaction.onerror = () => reject(reason || transaction.error || new Error("Restore failed."));
+        transaction.onabort = () => reject(reason || transaction.error || new Error("Restore cancelled."));
+        function fail(error) { reason = error; transaction.abort(); }
+        function replace() {
+            try {
+                for (const name of storeNames) {
+                    const store = transaction.objectStore(name);
+                    store.clear();
+                    for (const record of backup.data[name]) store.put(record);
                 }
-
-            }
-
-        } catch (error) {
-
-            transaction.abort();
-
+            } catch (error) { fail(error); }
         }
-
+        if (!expectedLocal) { replace(); return; }
+        // Check the local snapshot inside the same write transaction as the restore.
+        // Another tab cannot change records between the check and replacement.
+        let remaining = storeNames.length;
+        for (const name of storeNames) {
+            const request = transaction.objectStore(name).getAll();
+            request.onsuccess = () => {
+                if (reason) return;
+                if (JSON.stringify(request.result) !== JSON.stringify(expectedLocal.data[name])) {
+                    fail(new Error("Local data changed during transfer. Nothing was replaced. Check cloud and try again."));
+                    return;
+                }
+                if (--remaining === 0) replace();
+            };
+        }
     });
 
 }

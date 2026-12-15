@@ -658,6 +658,25 @@
 
 </section>
 
+            <section class="card" id="cloud-sync-card">
+                <h3>Cloud Sync</h3>
+                <p id="sync-account" class="muted">Not signed in</p>
+                <form id="sync-login-form" class="sync-form">
+                    <label for="sync-email">Email</label><input id="sync-email" type="email" autocomplete="username" required>
+                    <label for="sync-password">Password</label><input id="sync-password" type="password" autocomplete="current-password" required>
+                    <button type="submit" class="primary-button">Sign in</button>
+                </form>
+                <div id="sync-controls" hidden>
+                    <p id="sync-summary" class="muted">Check cloud to see the latest saved version.</p>
+                    <button type="button" class="secondary-button" id="sync-check">Check cloud</button>
+                    <button type="button" class="primary-button" id="sync-upload" disabled>Upload this device</button>
+                    <button type="button" class="secondary-button" id="sync-download" disabled>Download to this device</button>
+                    <button type="button" class="secondary-button" id="sync-export" disabled>Save cloud backup file</button>
+                    <button type="button" class="secondary-button" id="sync-logout">Sign out</button>
+                    <p class="muted">Manual transfers only. Download replaces local data; it does not merge changes. Finish cooking before transferring.</p>
+                </div>
+                <p id="sync-status" role="status" aria-live="polite"></p>
+            </section>
             <section class="card">
 
                 <h3>Backup &amp; Restore</h3>
@@ -705,15 +724,13 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.3.6</p>
+<p>Home Shopping — Version 0.4.0</p>
                 <p>
-                    Your information is stored locally
-                    on this device.
+                    Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
 
                 <p>
-                    Automatic cross-device synchronization
-                    is not yet enabled.
+                    Automatic synchronization is not yet enabled. Use Cloud Sync above to transfer data manually.
                 </p>
 
             </section>
@@ -772,6 +789,7 @@
     <script src="app.js" defer></script>
     <script src="recipes.js" defer></script>
     <script src="cooking.js" defer></script>
+    <script src="sync.js" defer></script>
 
 </body>
 

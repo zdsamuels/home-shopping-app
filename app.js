@@ -2614,6 +2614,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
             const backup = JSON.parse(contents);
 
+            // A file restore may contain an older snapshot. Never treat it as a linked cloud revision.
+            if (typeof forgetCloudLink === "function") forgetCloudLink();
             await restoreDatabaseBackup(backup);
 
             await refreshApp();
