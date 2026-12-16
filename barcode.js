@@ -140,14 +140,40 @@ function decodeBarcodeLine(samples){
     for(const v of samples)hist[Math.max(0,Math.min(255,Math.round(v)))]++;
     const quantile=p=>{let count=0;for(let i=0;i<256;i++){count+=hist[i];if(count>=samples.length*p)return i;}return 255;};
     const low=quantile(.07),high=quantile(.93);
-    if(high-low<45)return [];
     const found=new Set();
-    for(const fraction of [.5,.38,.62]){
-        const runs=barcodeRuns(samples,low+(high-low)*fraction);
-        if(runs.length<33||runs.length>420)continue;
+    const test=runs=>{
+        if(runs.length<33||runs.length>420)return;
         for(const code of [...decodeRetailRuns(runs),...decodeRetailRuns([...runs].reverse())])found.add(code);
+    };
+    if(high-low>=35)for(const fraction of [.5,.38,.62])test(barcodeRuns(samples,low+(high-low)*fraction));
+    if(found.size)return [...found];
+    // Local lighting changes and curved packages can make a single global
+    // threshold ineffective. Use interpolated local contrast only as a fallback.
+    // Very dark or flat areas remain white, preventing spurious runs.
+    if(high-low<25)return [];
+    const n=samples.length,block=Math.max(24,Math.round(n/28)),thresholds=[],contrasts=[];
+    for(let center=0;center<n+block;center+=block){
+        let min=255,max=0;
+        for(let i=Math.max(0,center-block);i<Math.min(n,center+block+1);i++){min=Math.min(min,samples[i]);max=Math.max(max,samples[i]);}
+        thresholds.push((min+max)/2);contrasts.push(max-min);
     }
+    const adjusted=samples.map((v,i)=>{
+        const idx=Math.floor(i/block),frac=i/block-idx;
+        const cutoff=thresholds[idx]*(1-frac)+thresholds[idx+1]*frac;
+        const contrast=contrasts[idx]*(1-frac)+contrasts[idx+1]*frac;
+        return contrast<28?255:128+v-cutoff;
+    });
+    test(barcodeRuns(adjusted,128));
     return [...found];
+}
+// CSS object-fit:cover (plus optional digital magnification) defines the
+// same centered camera region used by the decoder. Never upscale pixels.
+function barcodeVisibleCrop(vw,vh,pw,ph,zoom=1){
+    if(!vw||!vh)return {x:0,y:0,w:0,h:0};
+    if(!(pw>0&&ph>0)){pw=vw;ph=vh;}
+    const scale=Math.max(pw/vw,ph/vh)*Math.max(1,zoom);
+    const w=Math.min(vw,pw/scale),h=Math.min(vh,ph/scale);
+    return {x:(vw-w)/2,y:(vh-h)/2,w,h};
 }
 function decodeBarcodeFrame(image){
     const {width:w,height:h,data}=image;
@@ -161,29 +187,52 @@ function decodeBarcodeFrame(image){
             const x=vertical?pos:i,y=vertical?i:pos,offset=4*(y*w+x);
             values.push(data[offset]*.299+data[offset+1]*.587+data[offset+2]*.114);
         }
-        const codes=decodeBarcodeLine(values);
+        let codes=decodeBarcodeLine(values);
+        if(!codes.length&&location>=.30&&location<=.70&&slope===0){
+            const margin=Math.floor(values.length*.07);
+            codes=decodeBarcodeLine(values.slice(margin,values.length-margin));
+        }
         for(const code of codes)votes.set(code,(votes.get(code)||0)+1);
     }
+    // Horizontal lines cross upright label bars. Also read rotated labels,
+    // and widen the search only when the central band has no stable result.
     for(const vertical of [false,true]){
-        for(const y of [.26,.38,.5,.62,.74])scan(vertical,y,0);
-        // Support modestly tilted labels, in either orientation.
-        for(const y of [.4,.6])for(const slope of [-.16,.16])scan(vertical,y,slope);
+        for(const y of [.3,.4,.45,.5,.55,.6,.7])scan(vertical,y,0);
+        for(const y of [.43,.57])for(const slope of [-.16,.16])scan(vertical,y,slope);
+    }
+    if(![...votes.values()].some(n=>n>=2)){
+        for(const vertical of [false,true]){
+            for(const y of [.18,.24,.76,.82])scan(vertical,y,0);
+            for(const y of [.37,.5,.63])for(const slope of [-.48,-.30,.30,.48])scan(vertical,y,slope);
+        }
     }
     return [...votes].filter(([,n])=>n>=2).map(([code])=>code);
 }
 
-// Product lookup uses the public, read-only Open Food Facts v3 endpoint.
+// Product lookup uses the public, read-only Open Food Facts v3 endpoint, including its sister catalogs.
 // Keep catalog results in temporary memory; inventory remains independent.
 function catalogText(value,max=180){
     return typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,max):"";
 }
-function catalogProduct(payload,code){
+const CATALOG_SOURCES={
+    food:{name:"Open Food Facts",host:"world.openfoodfacts.org"},
+    beauty:{name:"Open Beauty Facts",host:"world.openbeautyfacts.org"},
+    petfood:{name:"Open Pet Food Facts",host:"world.openpetfoodfacts.org"},
+    product:{name:"Open Products Facts",host:"world.openproductsfacts.org"}
+};
+function catalogProduct(payload,code,responseUrl=""){
     if(!payload||payload.status==="failure"||payload.status===0||!payload.product)return null;
     const p=payload.product,returned=String(p.code||payload.code||"");
     if(!barcodeKey(returned)||barcodeKey(returned)!==barcodeKey(code))return null;
     const name=catalogText(p.product_name_en)||catalogText(p.product_name);
     if(!name)return null;
-    return {name,brand:catalogText(p.brands,100),size:catalogText(p.quantity,60),generic:catalogText(p.generic_name_en)||catalogText(p.generic_name),code};
+    let sourceType=Object.keys(CATALOG_SOURCES).find(k=>k===p.product_type)||"food";
+    try{
+        const host=new URL(responseUrl).hostname;
+        const redirected=Object.keys(CATALOG_SOURCES).find(k=>CATALOG_SOURCES[k].host===host);
+        if(redirected)sourceType=redirected;
+    }catch{}
+    return {name,brand:catalogText(p.brands,100),size:catalogText(p.quantity,60),generic:catalogText(p.generic_name_en)||catalogText(p.generic_name),code,sourceType};
 }
 function catalogWords(value){
     return String(value||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
@@ -222,8 +271,8 @@ async function fetchCatalogProduct(code,signal){
     // At most one new lookup per second; local and cached matches never use the network.
     if(catalogLastRequest&&Date.now()-catalogLastRequest<1000)return {state:"wait"};
     catalogLastRequest=Date.now();
-    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity&lc=en&app_name=HomeShopping&app_version=0.6.4";
-    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.4 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
+    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,product_type&product_type=all&lc=en&app_name=HomeShopping&app_version=0.6.5";
+    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.5 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
     let response;
     try{
         response=await fetch(url,options);
@@ -235,7 +284,7 @@ async function fetchCatalogProduct(code,signal){
     }
     if(response.status===429)return {state:"limited"};
     if(response.status!==404&&!response.ok)return {state:"error"};
-    const product=response.status===404?null:catalogProduct(await response.json(),code);
+    const product=response.status===404?null:catalogProduct(await response.json(),code,response.url);
     const result=product?{state:"found",product}:{state:"missing"};
     if(catalogCache.size>=50)catalogCache.delete(catalogCache.keys().next().value);
     catalogCache.set(key,{result,time:Date.now()});return result;
@@ -249,10 +298,77 @@ const $=id=>document.getElementById(id);
 const nativeFormats=["ean_13","ean_8","upc_a","upc_e"];
 let returnScreen="inventory",selected=null,stream=null,generation=0,timer=null,detector=null,canvas=null,lastCode=null,streak=0,startedAt=0,working=false;
 let lookupController=null,lookupToken=0,lookupResult=null;
+let cameraTrack=null,cameraCaps={},cameraConstraints={},cameraAdjustments={},digitalZoom=1,zoomBusy=false;
+function updateZoom(value,displayValue=value){
+    digitalZoom=Math.min(3,Math.max(1,Number(value)||1));
+    const video=$("barcode-video");if(video.style)video.style.transform="scale("+digitalZoom+")";
+    const displayed=Math.max(1,Number(displayValue)||1);
+    $("barcode-zoom").value=String(Math.min(3,displayed));
+    $("barcode-zoom-value").textContent=displayed.toFixed(1).replace(/\.0$/,"")+"×";
+    lastCode=null;streak=0;
+}
+async function requestFocus(track=cameraTrack){
+    if(!track||!track.applyConstraints||zoomBusy)return;
+    const modes=cameraCaps.focusMode||[];
+    const mode=modes.includes("continuous")?"continuous":modes.includes("single-shot")?"single-shot":null;
+    if(!mode)return;
+    const token=generation;
+    zoomBusy=true;
+    try{
+        await track.applyConstraints({...cameraConstraints,advanced:[{...cameraAdjustments,focusMode:mode}]});
+        if(token===generation){cameraAdjustments.focusMode=mode;lastCode=null;streak=0;}
+    }catch{}finally{if(token===generation)zoomBusy=false;}
+}
+async function configureCamera(track,token){
+    cameraTrack=track;
+    try{cameraCaps=track?.getCapabilities?.()||{};}catch{cameraCaps={};}
+    const supportedFocus=(cameraCaps.focusMode||[]).some(m=>m==="continuous"||m==="single-shot");
+    $("barcode-focus").hidden=!supportedFocus;
+    $("barcode-camera-hint").textContent="Keep the whole barcode in view. Hold back until sharp, then zoom if needed.";
+    if(supportedFocus)await requestFocus(track);
+    if(token!==generation)return;
+    // Device selection is local and optional. Default to the browser's rear camera.
+    try{
+        const all=(await navigator.mediaDevices.enumerateDevices?.()||[]).filter(d=>d.kind==="videoinput"&&d.deviceId);
+        if(token!==generation)return;
+        const rear=all.filter(d=>/back|rear|environment/i.test(d.label));
+        const available=rear.length?rear:all;
+        const current=track?.getSettings?.().deviceId;
+        if(current&&!available.some(d=>d.deviceId===current)){
+            const active=all.find(d=>d.deviceId===current);if(active)available.unshift(active);
+        }
+        const picker=$("barcode-camera-switch");
+        picker.replaceChildren(...available.map((d,i)=>new Option(d.label||"Camera "+(i+1),d.deviceId)));
+        if(current)picker.value=current;
+        $("barcode-camera-switch-row").hidden=available.length<2;
+    }catch{}
+}
+async function setCameraZoom(value){
+    const track=cameraTrack,token=generation;
+    if(!track||zoomBusy)return;
+    const requested=Math.min(3,Math.max(1,Number(value)||1)),range=cameraCaps.zoom;
+    // Prefer real camera zoom when exposed. Otherwise magnify the preview
+    // and scan the exact visible sensor crop, without interpolating resolution.
+    if(range&&Number.isFinite(range.min)&&Number.isFinite(range.max)&&range.max>range.min&&track.applyConstraints){
+        zoomBusy=true;$("barcode-zoom").disabled=true;
+        const target=Math.max(range.min,Math.min(range.max,requested));
+        try{
+            await track.applyConstraints({...cameraConstraints,advanced:[{...cameraAdjustments,zoom:target}]});
+            if(token!==generation)return;
+            const real=track.getSettings?.().zoom;
+            if(typeof real==="number"&&Math.abs(real-target)<.16){
+                cameraAdjustments.zoom=real;
+                updateZoom(Math.max(1,requested/Math.max(real,.1)),Math.max(real,requested));
+                return;
+            }
+        }catch{}finally{if(token===generation){zoomBusy=false;$("barcode-zoom").disabled=false;}}
+    }
+    if(token===generation){const real=track.getSettings?.().zoom||1;updateZoom(Math.max(1,requested/Math.max(real,.1)),Math.max(real,requested));}
+}
 function cancelLookup(){lookupToken++;if(lookupController){lookupController.abort();lookupController=null;}}
 function setManual(open){$("barcode-manual-panel").open=open;}
 function captureMessage(value){message(value);$("barcode-message").className="muted barcode-captured";}
-function message(value){$("barcode-message").className="muted";$("barcode-message").textContent=value;}
+function message(value){$("barcode-message").className="muted";$("barcode-message").textContent=value;$("barcode-live-message").textContent=value;}
 function clearResult(){cancelLookup();lookupResult=null;selected=null;$("barcode-result").hidden=true;$("barcode-result").replaceChildren();}
 function stopScanner(){
     generation++;clearTimeout(timer);timer=null;
@@ -260,7 +376,8 @@ function stopScanner(){
     const video=$("barcode-video");
     if(video){video.pause();video.srcObject=null;}
     $("barcode-camera-area").hidden=true;$("barcode-camera-start").disabled=false;$("barcode-camera-start").textContent=selected?"Scan another barcode":"Start camera";
-    detector=null;canvas=null;lastCode=null;streak=0;
+    detector=null;canvas=null;lastCode=null;streak=0;cameraTrack=null;cameraCaps={};cameraConstraints={};cameraAdjustments={};zoomBusy=false;updateZoom(1);$("barcode-zoom").disabled=false;
+    $("barcode-camera-switch-row").hidden=true;$("barcode-focus").hidden=true;document.body?.classList?.remove("barcode-live");
 }
 window.barcodeScreenChanged=name=>{if(name!=="barcode"){cancelLookup();if(stream||$("barcode-camera-start")?.disabled)stopScanner();}};
 function openScanner(){
@@ -319,7 +436,11 @@ function renderCatalogArea(area,button,code){
     const addText=(tag,value,cls="")=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;area.append(el);return el;};
     const state=lookupResult?.state||"loading";
     if(state==="found"){
-        const p=lookupResult.product;addText("h3",p.name);
+        const p=lookupResult.product,sourceInfo=CATALOG_SOURCES[p.sourceType]||CATALOG_SOURCES.food;
+        const sourceUrl="https://"+sourceInfo.host+"/product/"+encodeURIComponent(code);
+        const external=area.parentElement?.querySelector(".barcode-lookup");
+        if(external){external.href=sourceUrl;external.textContent="View product on "+sourceInfo.name;}
+        addText("h3",p.name);
         const metadata=[p.brand,p.size].filter(Boolean).join(" · ");if(metadata)addText("p",metadata,"muted");
         const suggestions=catalogSuggestions(p,appItems);
         if(suggestions.length){
@@ -336,11 +457,11 @@ function renderCatalogArea(area,button,code){
             }
         }else addText("p","No clear inventory match. Choose an existing item or create a new one.","muted");
         const credit=addText("p","Product data: ","barcode-attribution");
-        const source=document.createElement("a");source.href="https://world.openfoodfacts.org/product/"+encodeURIComponent(code);source.textContent="Open Food Facts";source.target="_blank";source.rel="noopener noreferrer";credit.append(source);
+        const source=document.createElement("a");source.href=sourceUrl;source.textContent=sourceInfo.name;source.target="_blank";source.rel="noopener noreferrer";credit.append(source);
         const license=document.createElement("a");license.href="https://opendatacommons.org/licenses/odbl/1-0/";license.textContent=" (ODbL)";license.target="_blank";license.rel="noopener noreferrer";credit.append(license);
         addText("p","Confirm against the package.","muted");
     }else{
-        const messages={loading:"Looking up product…",offline:"Offline — link it manually, or try again when online.",missing:"No product name found online. You can still link it manually.",limited:"Product lookup is busy. Try again later or link manually.",wait:"Please wait a moment before another online lookup.",error:"Could not reach the product database. Link it manually or retry."};
+        const messages={loading:"Looking up product…",offline:"Offline — link it manually, or try again when online.",missing:"Barcode read successfully, but no product name was found in the connected catalogs. Link it once to recognize it next time.",limited:"Product lookup is busy. Try again later or link manually.",wait:"Please wait a moment before another online lookup.",error:"Could not reach the product database. Link it manually or retry."};
         addText("p",messages[state]||messages.error,"muted");
         if(["offline","error","limited","wait"].includes(state))button("Retry product lookup",()=>lookupProduct(code,area,button),false,area);
     }
@@ -400,18 +521,24 @@ function accept(raw,format="auto",camera=false){
 async function detectionLoop(token){
     if(token!==generation||!stream)return;
     if(Date.now()-startedAt>60000){stopScanner();setManual(true);message("Camera stopped after a minute. Restart it or enter the number.");return;}
+    if(zoomBusy){timer=setTimeout(()=>detectionLoop(token),240);return;}
     const video=$("barcode-video");let codes=[];
     try{
         if(video.readyState>=2&&video.videoWidth>0){
+            const view=$("barcode-viewfinder");
+            const crop=barcodeVisibleCrop(video.videoWidth,video.videoHeight,view.clientWidth,view.clientHeight,digitalZoom);
             if(detector){
-                try{const results=await detector.detect(video);codes=results.map(r=>normalizeProductBarcode(r.rawValue,r.format)).filter(Boolean);}
+                try{const results=await detector.detect(video);codes=results.filter(r=>{
+                    const b=r.boundingBox;if(!b)return true;
+                    return b.x>=crop.x-3&&b.y>=crop.y-3&&b.x+b.width<=crop.x+crop.w+3&&b.y+b.height<=crop.y+crop.h+3;
+                }).map(r=>normalizeProductBarcode(r.rawValue,r.format)).filter(Boolean);}
                 catch{detector=null;}
             }
             if(token!==generation)return;
             if(!codes.length){
-                const scale=Math.min(1,1100/Math.max(video.videoWidth,video.videoHeight)),w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale);
-                canvas ||= document.createElement("canvas");canvas.width=w;canvas.height=h;
-                const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(video,0,0,w,h);
+                const scale=Math.min(1,1800/Math.max(crop.w,crop.h)),w=Math.max(1,Math.round(crop.w*scale)),h=Math.max(1,Math.round(crop.h*scale));
+                canvas ||= document.createElement("canvas");if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
+                const ctx=canvas.getContext("2d",{willReadFrequently:true});ctx.drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,w,h);
                 codes=decodeBarcodeFrame(ctx.getImageData(0,0,w,h));
             }
             const unique=[...new Map(codes.map(c=>[barcodeKey(c),c])).values()];
@@ -420,27 +547,27 @@ async function detectionLoop(token){
                 streak=lastCode===key?streak+1:1;lastCode=key;
                 if(streak>=2){accept(code,"auto",true);return;}
                 message("Barcode detected — hold steady…");
-            }else{lastCode=null;streak=0;message(unique.length?"Aim at one barcode at a time.":"Fill the guide with the whole barcode, including the blank edges.");}
+            }else{lastCode=null;streak=0;message(unique.length?"Aim at one barcode at a time.":"Hold the whole barcode inside the frame. If blurry, move back and zoom.");}
         }
     }catch(e){console.warn("Barcode frame not readable",e);}
     if(token===generation)timer=setTimeout(()=>detectionLoop(token),240);
 }
-async function startScanner(){
+async function startScanner(deviceId=null){
     if(working)return;
     stopScanner();clearResult();setManual(false);
     $("barcode-camera-start").textContent="Start camera";
     if(!navigator.mediaDevices?.getUserMedia||window.isSecureContext===false){setManual(true);message("Camera access needs a supported browser on HTTPS or localhost. Enter the barcode below instead.");return;}
     const token=generation;$("barcode-camera-start").disabled=true;message("Waiting for camera permission…");
     try{
-        const next=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+        cameraConstraints={...(deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:"environment"}}),width:{ideal:1920},height:{ideal:1080}};
+        const next=await navigator.mediaDevices.getUserMedia({audio:false,video:cameraConstraints});
         if(token!==generation||activeScreen!=="barcode"||document.hidden){next.getTracks().forEach(t=>t.stop());return;}
         stream=next;
         $("barcode-camera-start").textContent="Camera active — automatic scan";
-        // Request continuous autofocus if the device exposes it. Otherwise retain camera defaults.
-        const focusingTrack=next.getVideoTracks()[0];
-        try{if(focusingTrack?.getCapabilities?.().focusMode?.includes("continuous"))focusingTrack.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});}catch{}
         for(const track of next.getVideoTracks())track.addEventListener("ended",()=>{if(token===generation){stopScanner();setManual(true);message("Camera disconnected. Restart it or enter the number.");}},{once:true});
         const video=$("barcode-video");video.srcObject=stream;$("barcode-camera-area").hidden=false;
+        document.body?.classList?.add("barcode-live");
+        configureCamera(next.getVideoTracks()[0],token);
         await video.play();if(token!==generation)return;
         if(typeof window.BarcodeDetector==="function"){
             try{
@@ -459,7 +586,15 @@ async function startScanner(){
 }
 document.addEventListener("DOMContentLoaded",()=>{
     document.querySelectorAll("[data-open-barcode]").forEach(b=>b.addEventListener("click",openScanner));
-    $("barcode-camera-start").addEventListener("click",startScanner);
+    $("barcode-camera-start").addEventListener("click",()=>startScanner());
+    $("barcode-camera-switch").addEventListener("change",()=>{if(stream&&$("barcode-camera-switch").value)startScanner($("barcode-camera-switch").value);});
+    $("barcode-zoom").addEventListener("input",()=>{
+        const requested=Number($("barcode-zoom").value)||1,real=cameraTrack?.getSettings?.().zoom||1;
+        updateZoom(Math.max(1,requested/Math.max(real,.1)),requested);
+    });
+    $("barcode-zoom").addEventListener("change",()=>setCameraZoom($("barcode-zoom").value));
+    $("barcode-focus").addEventListener("click",()=>requestFocus(cameraTrack));
+    $("barcode-camera-manual").addEventListener("click",()=>{stopScanner();setManual(true);message("Enter the digits printed beneath the barcode.");$("barcode-number").focus();});
     $("barcode-camera-stop").addEventListener("click",()=>{stopScanner();setManual(true);message("Camera stopped. Enter a barcode or restart.");});
     $("barcode-lookup-form").addEventListener("submit",e=>{e.preventDefault();accept($("barcode-number").value,$("barcode-format").value);});
     $("barcode-number").addEventListener("input",()=>{clearResult();stopScanner();message("");});

@@ -222,11 +222,30 @@
             <h2>Scan Barcode</h2>
             <button type="button" class="primary-button" id="barcode-camera-start">Start camera</button>
             <div id="barcode-camera-area" hidden>
-                <div class="barcode-camera-preview">
+                <div class="barcode-camera-header">
+                    <h2>Scan barcode</h2>
+                    <button type="button" class="secondary-button" id="barcode-camera-stop">Close</button>
+                </div>
+                <div id="barcode-viewfinder" class="barcode-camera-preview">
                     <video id="barcode-video" playsinline muted autoplay></video>
                     <div class="barcode-guide" aria-hidden="true"></div>
+                    <p id="barcode-live-message" role="status" class="barcode-live-message">Hold the barcode inside the frame.</p>
                 </div>
-                <button type="button" class="secondary-button" id="barcode-camera-stop">Stop camera</button>
+                <div class="barcode-camera-controls">
+                    <div class="barcode-zoom-row">
+                        <label for="barcode-zoom">Zoom <span id="barcode-zoom-value">1×</span></label>
+                        <input id="barcode-zoom" type="range" min="1" max="3" step="0.1" value="1">
+                    </div>
+                    <div id="barcode-camera-switch-row" hidden>
+                        <label for="barcode-camera-switch">Camera</label>
+                        <select id="barcode-camera-switch"></select>
+                    </div>
+                    <div class="barcode-camera-actions">
+                        <button type="button" class="secondary-button" id="barcode-focus" hidden>Refocus</button>
+                        <button type="button" class="secondary-button" id="barcode-camera-manual">Enter digits</button>
+                    </div>
+                    <p id="barcode-camera-hint" class="muted">Hold the package back until sharp, then zoom if needed.</p>
+                </div>
             </div>
             <p id="barcode-message" role="status" aria-live="polite" class="muted"></p>
             <div id="barcode-result" class="card" hidden></div>
@@ -245,7 +264,7 @@
                 <button type="submit" class="secondary-button">Find item</button>
             </form>
             </details>
-            <p class="muted barcode-privacy">Camera scans stay on this device. Unrecognized codes are checked online with Open Food Facts when connected.</p>
+            <p class="muted barcode-privacy">Camera scans stay on this device. Unlinked codes are checked online with the Open Food Facts family of product catalogs when connected.</p>
             <button type="button" class="secondary-button" id="barcode-back">Back</button>
         </section>
 
@@ -975,7 +994,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.4</p>
+<p>Home Shopping — Version 0.6.5</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

@@ -1247,11 +1247,30 @@ body:has(#kitchen-screen:not([hidden]) #kitchen-timers) #app-content {padding-to
 
 /* Local barcode scanner */
 .barcode-open{margin-bottom:.65rem}
-#barcode-camera-area{margin:.8rem 0}
-.barcode-camera-preview{position:relative;overflow:hidden;border-radius:12px;background:#090e0b;aspect-ratio:4/3;max-height:360px;margin-bottom:.6rem}
-#barcode-video{width:100%;height:100%;object-fit:contain;display:block}
-.barcode-guide{position:absolute;left:8%;right:8%;top:28%;bottom:28%;border:2px solid #b6e0ca;border-radius:8px;pointer-events:none;box-shadow:0 0 0 1000px rgba(0,0,0,.18)}
-.barcode-guide::after{content:"";position:absolute;top:50%;left:7%;right:7%;height:1px;background:#b6e0ca;opacity:.8}
+/* Dedicated camera mode; no letterboxing or misleading scan line. */
+body.barcode-live{overflow:hidden}
+#barcode-camera-area:not([hidden]){position:fixed;inset:0;z-index:1000;background:#111b16;color:#eef6f0;display:flex;flex-direction:column;gap:.65rem;padding:calc(.65rem + env(safe-area-inset-top,0px)) 12px calc(.65rem + env(safe-area-inset-bottom,0px));height:100vh;height:100dvh;box-sizing:border-box;overflow:auto;overscroll-behavior:contain}
+.barcode-camera-header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex:none}
+.barcode-camera-header h2{margin:0;font-size:1.2rem}
+.barcode-camera-header button,.barcode-camera-actions button{margin:0;min-height:44px;white-space:nowrap}
+.barcode-camera-preview{position:relative;overflow:hidden;border-radius:16px;background:#090e0b;flex:1;min-height:180px;isolation:isolate}
+#barcode-video{width:100%;height:100%;position:absolute;inset:0;object-fit:cover;object-position:center;display:block;transform-origin:center}
+.barcode-guide{position:absolute;left:8%;right:8%;top:32%;bottom:32%;border:2px solid #b6e0ca;border-radius:14px;pointer-events:none;box-shadow:0 0 0 150vmax rgba(0,0,0,.24)}
+.barcode-live-message{position:absolute;z-index:1;bottom:10px;left:10px;right:10px;padding:.6rem .75rem;margin:0;text-align:center;background:rgba(7,15,11,.86);border-radius:12px;color:#eef6f0;font-size:.95rem;line-height:1.35}
+.barcode-camera-controls{display:flex;flex-direction:column;gap:.5rem;flex:none}
+.barcode-zoom-row{display:flex;align-items:center;gap:.75rem}
+.barcode-zoom-row label{margin:0;white-space:nowrap}
+#barcode-zoom{flex:1;min-width:0;width:auto;height:44px;margin:0;padding:0;accent-color:#a5c9b4;border:0;background:transparent}
+#barcode-camera-switch-row label{margin:0}
+#barcode-camera-switch-row select{margin:.2rem 0 0;min-height:44px}
+.barcode-camera-actions{display:flex;gap:.5rem;justify-content:flex-end}
+#barcode-camera-hint{font-size:.8rem;margin:0;line-height:1.35}
+@media (orientation:landscape) and (max-height:550px){
+  #barcode-camera-area:not([hidden]){gap:.4rem}
+  .barcode-camera-preview{min-height:140px}
+  .barcode-camera-controls{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:.3rem .75rem}
+  #barcode-camera-hint{grid-column:1/-1}
+}
 #barcode-result button{display:block;width:100%;margin:.5rem 0}
 #barcode-result input,#barcode-result select{margin:.45rem 0}
 .barcode-lookup{display:inline-block;margin:.65rem 0;color:var(--accent,#a5c9b4);text-decoration:underline}
