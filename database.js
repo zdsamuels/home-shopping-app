@@ -242,6 +242,31 @@ function saveRecord(storeName, record, options={}) {
     });
 }
 
+// Serialize list membership checks and writes across taps and open tabs.
+// Recipe-driven additions must not alter an existing quantity or checked status.
+function addShoppingEntry(itemId, addedDate, preserveExisting=false) {
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction("shoppingList","readwrite");
+        const store=tx.objectStore("shoppingList"),req=store.getAll();
+        let changed=false;
+        req.onsuccess=()=>{
+            const existing=req.result.find(entry=>entry.itemId===itemId);
+            if(existing){
+                if(!preserveExisting && existing.checked){
+                    store.put({...existing,checked:false,updatedAt:new Date().toISOString()});
+                    changed=true;
+                }
+                return;
+            }
+            store.put({id:createId(),itemId,quantity:1,checked:false,addedDate,updatedAt:new Date().toISOString()});
+            changed=true;
+        };
+        tx.oncomplete=()=>{if(changed)window.cloudLocalChanged?.();resolve(changed);};
+        tx.onerror=()=>reject(tx.error);
+        tx.onabort=()=>reject(tx.error||new Error("Shopping list update cancelled."));
+    });
+}
+
 // Changes to the directory and affected items share one atomic read-write lock.
 function mutateItemCategories(operation){
     return new Promise((resolve,reject)=>{

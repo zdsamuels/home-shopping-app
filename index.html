@@ -13,6 +13,7 @@
 
     <title>Home Shopping</title>
 
+    <script src="appearance.js"></script>
     <link rel="stylesheet" href="styles.css">
 
     <link rel="manifest" href="manifest.json">
@@ -31,9 +32,9 @@
 
     <header class="app-header">
 
-        <div>
+        <div class="app-brand">
+            <span class="app-brand-icon"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></span>
             <h1>Home Shopping</h1>
-            <p>Your home, organized.</p>
         </div>
 
         <span id="connection-status"
@@ -41,6 +42,7 @@
               aria-live="polite">
             Checking connection...
         </span>
+        <button type="button" class="header-settings" data-screen="settings" aria-label="Settings"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="m10 2-1 3-3 1-3-1-1 3 2 2v4l-2 2 1 3 3-1 3 1 1 3h4l1-3 3-1 3 1 1-3-2-2v-4l2-2-1-3-3 1-3-1-1-3z"/></svg></button>
 
     </header>
 
@@ -74,7 +76,7 @@
 
                 <button class="dashboard-card"
                         data-screen="shopping">
-
+                    <span class="dashboard-icon"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h2l2.5 12h12l2-8H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg></span>
                     <strong>Shopping List</strong>
                     <span>See what you need</span>
 
@@ -82,7 +84,7 @@
 
                 <button class="dashboard-card"
                         data-screen="inventory">
-
+                    <span class="dashboard-icon"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 10h18M9 6V3h6v3m-5 8h4"/></svg></span>
                     <strong>My Inventory</strong>
                     <span>See what you have</span>
 
@@ -90,7 +92,7 @@
 
                 <button class="dashboard-card"
                         data-screen="recipes">
-
+                    <span class="dashboard-icon"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h14a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2V3zm0 14h16M8 7h8M8 11h6"/></svg></span>
                     <strong>My Recipes</strong>
                     <span>Find something to make</span>
 
@@ -98,7 +100,7 @@
 
                 <button class="dashboard-card"
                         data-screen="items">
-
+                    <span class="dashboard-icon"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".5"/><circle cx="4" cy="12" r=".5"/><circle cx="4" cy="18" r=".5"/></svg></span>
                     <strong>All Items</strong>
                     <span>Manage items and aisles</span>
 
@@ -944,6 +946,30 @@
 
             <h2>Settings</h2>
 
+            <section class="card" id="appearance-settings" aria-labelledby="appearance-heading">
+                <h3 id="appearance-heading">Appearance</h3>
+                <fieldset class="appearance-group">
+                    <legend>Display mode</legend>
+                    <div class="appearance-modes">
+                        <label class="appearance-option"><input type="radio" name="appearance-mode" value="system" checked><span>System</span></label>
+                        <label class="appearance-option"><input type="radio" name="appearance-mode" value="light"><span>Light</span></label>
+                        <label class="appearance-option"><input type="radio" name="appearance-mode" value="dark"><span>Dark</span></label>
+                    </div>
+                </fieldset>
+                <fieldset class="appearance-group">
+                    <legend>Color theme</legend>
+                    <div class="appearance-themes">
+                        <label class="appearance-option"><input type="radio" name="appearance-theme" value="sage" checked><span><i class="theme-swatch swatch-sage" aria-hidden="true"></i>Sage</span></label>
+                        <label class="appearance-option"><input type="radio" name="appearance-theme" value="ocean"><span><i class="theme-swatch swatch-ocean" aria-hidden="true"></i>Ocean</span></label>
+                        <label class="appearance-option"><input type="radio" name="appearance-theme" value="clay"><span><i class="theme-swatch swatch-clay" aria-hidden="true"></i>Terracotta</span></label>
+                        <label class="appearance-option"><input type="radio" name="appearance-theme" value="plum"><span><i class="theme-swatch swatch-plum" aria-hidden="true"></i>Lavender</span></label>
+                    </div>
+                </fieldset>
+                <p class="muted">Appearance is saved on this device.</p>
+                <p id="appearance-status" class="muted" role="status"></p>
+            </section>
+
+
 <section class="card"><h3>Cooking Alerts</h3><label for="cooking-alert-mode">Timer sound</label><select id="cooking-alert-mode"><option value="both">Chime and spoken announcement</option><option value="chime">Chime only</option><option value="voice">Spoken announcement only</option><option value="silent">Silent (visual only)</option></select><label for="cooking-reminder-mode">Schedule reminders</label><select id="cooking-reminder-mode"><option value="both">On-screen and selected timer sound</option><option value="visual">On-screen only</option><option value="off">Off (schedule still available)</option></select><button type="button" class="secondary-button" id="cooking-alert-test">Test alert</button><p id="cooking-alert-status" role="status" class="muted"></p><p class="muted">Keep the app open and test sound on your device. Alerts are not guaranteed with the screen locked or app closed.</p></section>
 <!-- STORAGE LOCATION MANAGER -->
 
@@ -1043,7 +1069,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.7</p>
+<p>Home Shopping — Version 0.6.8</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
@@ -1077,23 +1103,23 @@
 
         <button data-screen="home"
                 aria-current="page">
-            Home
+            <svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg><span>Home</span>
         </button>
 
         <button data-screen="shopping">
-            Shop
+            <svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h2l2.5 12h12l2-8H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/></svg><span>Shop</span>
         </button>
 
         <button data-screen="inventory">
-            Inventory
+            <svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 10h18M9 6V3h6v3m-5 8h4"/></svg><span>Inventory</span>
         </button>
 
         <button data-screen="recipes">
-            Recipes
+            <svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h14a2 2 0 0 1 2 2v16H6a2 2 0 0 1-2-2V3zm0 14h16M8 7h8M8 11h6"/></svg><span>Recipes</span>
         </button>
 
         <button data-screen="add">
-            + Add
+            <svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
         </button>
 
     </nav>

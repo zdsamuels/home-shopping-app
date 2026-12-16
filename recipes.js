@@ -483,23 +483,37 @@ async function removeRecipe(id) {
         showScreen('recipes');
     }
 }
+// Preserve the existing bulk action's confirmed-Out semantics and explicit
+// alternative selection. An already-listed alternative satisfies a choice group.
+function unlistedRecipeCandidates(group) {
+    if (group.optional || recipeGroupState(group)!=="out") return [];
+    const candidates=ingredientIds(group).filter(id=>itemFor(id) && itemFor(id).restock!==false);
+    return candidates.some(shoppingListHasItem)?[]:candidates;
+}
+function recipeShoppingAction(item,status) {
+    if(!item)return "";
+    if(shoppingListHasItem(item.id))return '<span class="recipe-on-list" role="status"><span aria-hidden="true">✓</span> On list</span>';
+    if(item.restock===false||status==="good")return "";
+    return `<button type="button" class="secondary-button" data-action="add-recipe-shopping" data-id="${escapeHTML(item.id)}">+ Shop ${escapeHTML(item.name)}</button>`;
+}
 async function shopRecipe(id) {
     const recipe = appRecipes.find(r=>r.id===id); if (!recipe) return;
     const selected = new Set();
     for (const group of recipe.ingredients || []) {
-        if (group.optional || recipeGroupState(group)!=='out') continue;
-        const candidates = ingredientIds(group).filter(id=>itemFor(id) && itemFor(id).restock !== false);
+        const candidates=unlistedRecipeCandidates(group);
         if (!candidates.length) continue;
+        if(candidates.some(id=>selected.has(id))) continue;
         // Do not silently pick a substitute: ask which to buy if more than one.
         if (candidates.length === 1) selected.add(candidates[0]);
         else {
-            const answer = prompt('Choose one ingredient to buy (number), or Cancel to skip:\n'+candidates.map((id,i)=>`${i+1}. ${itemFor(id).name}`).join('\n'),'1');
-            if (answer !== null && /^\d+$/.test(answer.trim()) && candidates[Number(answer)-1]) selected.add(candidates[Number(answer)-1]);
+            const answer=prompt('Choose one ingredient to buy (number), or Cancel to skip:\n'+candidates.map((id,i)=>`${i+1}. ${itemFor(id).name}`).join('\n'),'1');
+            if(answer!==null&&/^\d+$/.test(answer.trim())&&candidates[Number(answer)-1])selected.add(candidates[Number(answer)-1]);
         }
     }
-    if (!selected.size) {alert('No confirmed-out ingredients selected. Review Low and Not checked items individually.');return;}
-    for (const itemId of selected) await addToShoppingList(itemId);
-    showScreen('shopping');
+    if(!selected.size)return;
+    let added=false;
+    for (const itemId of selected) if(await addToShoppingList(itemId,{preserveExisting:true}))added=true;
+    if(added)showScreen('shopping');
 }
 function repeatedRecipeAmounts(groups){
     const totals=new Map();
@@ -820,9 +834,9 @@ function renderRecipes() {
         const attention=typeof freshnessState==="function"?[...new Set(groups.flatMap(ingredientIds))].filter(id=>freshnessNeedsCheck(freshnessState(itemFor(id),inventoryFor(id)))).length:0;
         const summary = (required.length ? `${ready} of ${required.length} required ingredients/groups marked Good` : 'No required ingredients listed')+(attention?" · Check "+attention+" food date"+(attention===1?"":"s"):"");
         return `<article class="recipe-card recipe-library-card" data-recipe-id="${escapeHTML(recipe.id)}" data-recipe-name="${escapeHTML(recipe.name)}"><div class="recipe-top"><button type="button" class="recipe-open" aria-expanded="${openId===recipe.id}" data-recipe-toggle><span class="recipe-library-title">${escapeHTML(recipe.name)}</span><span class="muted recipe-library-meta">${escapeHTML(summary)}</span></button>${recipeFavoriteButton(recipe)}<button type="button" class="primary-button recipe-quick-cook" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button></div><div class="recipe-library-details" ${openId===recipe.id?'':'hidden'}><div class="recipe-library-body"><button type="button" class="secondary-button recipe-share-open" data-recipe-share="${escapeHTML(recipe.id)}">Share recipe</button>${recipeServingControl(view.base,view.servings,'data-recipe-servings="'+escapeHTML(recipe.id)+'"')}${view.active?`<p class="muted">${escapeHTML(servingScaleNote)}</p>`:''}${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
-        ${groups.map((g,index)=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `${g.importSection&&g.importSection!==groups[index-1]?.importSection?`<h4 class="import-section-heading">${escapeHTML(g.importSection)}</h4>`: ''}<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML((g.allGroupId?itemFor(ids[0])?.name:g.groupName) || g.importLabel || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML([g.allGroupId?g.allGroupName:'',g.quantity].filter(Boolean).join(' · '))}${g.quantityNeedsReview?' · Original amount — review':''}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Default recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${g.importPreparation?`<div class="item-meta">${escapeHTML(g.importPreparation)}</div>`:''}${g.importedLine?`<details class="compact-section"><summary>Original ingredient</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p></details>`:''}${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const profile=recipeMethodFor(g,id),info=profile?recipeMethodSummary(profile):cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${typeof freshnessBadge==='function'&&item?freshnessBadge(item,inventoryFor(id)):''}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${item && item.restock!==false && s!=='good'?`<button type="button" class="secondary-button" data-action="add-shopping" data-id="${escapeHTML(id)}">+ Shop ${escapeHTML(item.name)}</button>`:''}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
+        ${groups.map((g,index)=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `${g.importSection&&g.importSection!==groups[index-1]?.importSection?`<h4 class="import-section-heading">${escapeHTML(g.importSection)}</h4>`: ''}<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML((g.allGroupId?itemFor(ids[0])?.name:g.groupName) || g.importLabel || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML([g.allGroupId?g.allGroupName:'',g.quantity].filter(Boolean).join(' · '))}${g.quantityNeedsReview?' · Original amount — review':''}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Default recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${g.importPreparation?`<div class="item-meta">${escapeHTML(g.importPreparation)}</div>`:''}${g.importedLine?`<details class="compact-section"><summary>Original ingredient</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p></details>`:''}${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const profile=recipeMethodFor(g,id),info=profile?recipeMethodSummary(profile):cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${typeof freshnessBadge==='function'&&item?freshnessBadge(item,inventoryFor(id)):''}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${recipeShoppingAction(item,s)}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
         ${repeatedAmounts.length?`<details class="compact-section"><summary>Combined amounts for shopping</summary>${repeatedAmounts.map(x=>`<p>${escapeHTML(x.name)}: ${escapeHTML(x.total)}</p>`).join('')}</details>`:''}${recipe.importedIngredientText?`<details class="compact-section"><summary>Original ingredient list</summary><p class="recipe-text">${escapeHTML(recipe.importedIngredientText)}</p></details>`:''}${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.importedInstructionText?`<details class="compact-section"><summary>Original pasted instructions</summary><p class="recipe-text">${escapeHTML(recipe.importedInstructionText)}</p></details>`:''}${recipe.equipment?.length?`<h4>Equipment</h4><p class="recipe-text">${escapeHTML(asLines(recipe.equipment))}</p>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
-        <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></div></div></article>`;
+        <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}" ${groups.some(g=>unlistedRecipeCandidates(g).length)?'':'disabled'}>${groups.some(g=>unlistedRecipeCandidates(g).length)?'Add Missing Ingredients':'No unlisted Out ingredients'}</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></div></div></article>`;
     }).join('') || '<p class="empty-state">No saved recipes yet.</p>';
     filterRecipeLibrary();
 }

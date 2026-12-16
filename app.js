@@ -1218,36 +1218,12 @@ const items = getFilteredInventoryItems();
 // SHOPPING LIST
 // ========================================
 
-async function addToShoppingList(itemId) {
+function shoppingListHasItem(itemId) {
+    return appShoppingList.some(entry=>entry.itemId===itemId);
+}
 
-    const existing = appShoppingList.find(
-        entry => entry.itemId === itemId
-    );
-
-    if (existing) {
-
-        if (existing.checked) {
-
-            await saveRecord("shoppingList", {
-                ...existing,
-                checked: false
-            });
-
-        }
-
-        return;
-
-    }
-
-    await saveRecord("shoppingList", {
-
-        itemId: itemId,
-        quantity: 1,
-        checked: false,
-        addedDate: localDate()
-
-    });
-
+async function addToShoppingList(itemId, {preserveExisting=false}={}) {
+    return addShoppingEntry(itemId,localDate(),preserveExisting);
 }
 
 
@@ -2937,6 +2913,12 @@ case "toggle-shopping": {
 
 }
 
+
+case "add-recipe-shopping":
+
+    // Stale or rapidly tapped recipe buttons are safe even before the UI refreshes.
+    await addToShoppingList(id,{preserveExisting:true});
+    break;
 
 case "add-shopping":
 

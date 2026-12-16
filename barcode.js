@@ -271,8 +271,8 @@ async function fetchCatalogProduct(code,signal){
     // At most one new lookup per second; local and cached matches never use the network.
     if(catalogLastRequest&&Date.now()-catalogLastRequest<1000)return {state:"wait"};
     catalogLastRequest=Date.now();
-    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,product_type&product_type=all&lc=en&app_name=HomeShopping&app_version=0.6.7";
-    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.7 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
+    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,product_type&product_type=all&lc=en&app_name=HomeShopping&app_version=0.6.8";
+    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.8 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
     let response;
     try{
         response=await fetch(url,options);
