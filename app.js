@@ -2646,6 +2646,9 @@ async function editItem(itemId, freshnessOnly=false) {
     document.getElementById("edit-bag-size").value=bagSizeSetting(item);
     document.getElementById("edit-shopping-options").open=false;
     populateItemExtras(item);
+    document.getElementById("edit-usage-type").value=item.usageType||"";
+    document.getElementById("edit-equipment-specification").value=item.equipmentSpecification||"";
+    document.getElementById("edit-equipment-options").open=false;
     document.getElementById("edit-delete-item").dataset.id=item.id;
     const statusControl=document.getElementById("edit-item-status");
     statusControl.disabled=false;
@@ -2800,6 +2803,8 @@ async function handleEditItem(event) {
         category: category,
         storage: storage,
         ...extras,
+        usageType:document.getElementById("edit-usage-type").value,
+        equipmentSpecification:document.getElementById("edit-equipment-specification").value.trim(),
         ...barcodePatch,
         ...fresh.itemPatch,
         shoppingBagSize: BAG_SIZES.includes(document.getElementById("edit-bag-size").value)?document.getElementById("edit-bag-size").value:"auto",
@@ -2899,6 +2904,10 @@ async function handleQuickAdd(event) {
     if(existing&&destination==="inventory"&&Object.keys(fresh.inventoryPatch).length&&priorInventory?.status!=="out"&&priorInventory&&!confirm("Add these dates to the current stock? The earlier known dates will be retained until you review the item."))return;
     // Blank optional fields must not erase an existing item's saved details.
     const extraPatch = {...fresh.itemPatch};
+    const use=document.getElementById("add-usage-type")?.value;
+    const spec=document.getElementById("add-equipment-specification")?.value?.trim();
+    if(["ingredient","reusable","consumable"].includes(use))extraPatch.usageType=use;
+    if(spec)extraPatch.equipmentSpecification=spec;
     if(newBarcodes.length){
         const oldCodes=itemProductBarcodes(existing);
         if(newBarcodes.some(code=>!oldCodes.some(old=>barcodeKey(old)===barcodeKey(code))))extraPatch.barcodes=mergeProductBarcodes(oldCodes,newBarcodes);
@@ -3046,7 +3055,7 @@ async function handleQuickAdd(event) {
 // ========================================
 
 function recipesUsingItem(recipes,id){
-    return recipes.filter(recipe=>(recipe.ingredients||[]).some(ingredient=>ingredientIds(ingredient).includes(id)));
+    return recipes.filter(recipe=>(recipe.ingredients||[]).some(ingredient=>ingredientIds(ingredient).includes(id))||(recipe.equipmentRequirements||[]).some(group=>group?.options?.some(option=>option?.itemId===id)));
 }
 function deleteRecipeWarning(recipes){
     return "This item is used in the following recipes:\n\n"+recipes.map(recipe=>recipe.name).join("\n")+"\n\nDeletion is blocked to protect your recipes.";

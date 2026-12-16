@@ -1403,3 +1403,19 @@ body.barcode-live{overflow:hidden}
     .shopping-row-actions {grid-column:1/-1;grid-row:2;justify-content:space-between;}
     .shopping-row-actions .shop-quantity-stepper {max-width:100%;flex:0 1 212px;}
 }
+
+/* Equipment requirements — reveal details only when requested. */
+.equipment-readiness-row,.equipment-edit-group{border-top:1px solid var(--border);padding:12px 0;min-width:0}
+.equipment-readiness-row:first-of-type{border-top:0}
+.equipment-option-status{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:.92rem}
+.equipment-option-status button{width:auto;max-width:100%;overflow-wrap:anywhere}
+.equipment-source{margin-top:8px;font-size:.86rem;color:var(--text-secondary)}
+.equipment-source summary{cursor:pointer}
+.equipment-source p{margin:8px 0 0}
+.equipment-edit-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.equipment-edit-option{margin:8px 0;padding:8px 0;border-bottom:1px solid var(--border)}
+.equipment-edit-option label{display:block;margin-top:8px}
+.equipment-edit-option input,.equipment-edit-option select{margin-top:4px;max-width:100%;width:100%}
+.equipment-readiness select{max-width:100%;width:100%}
+
+.equipment-near-match{font-size:.86rem;margin:4px 0}

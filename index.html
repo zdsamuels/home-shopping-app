@@ -467,7 +467,7 @@
     <label for="import-servings">Original servings (optional)</label><input id="import-servings" type="number" min="1" max="1000" step="1" inputmode="numeric">
     <label for="import-source">Original recipe link (optional)</label><input id="import-source" type="url" placeholder="https://...">
     <label for="import-ingredients">Ingredients (one per line)</label><textarea id="import-ingredients" rows="7" required maxlength="20000" placeholder="2 cups pasta sauce&#10;1 box spaghetti"></textarea>
-    <label for="import-instructions">Original instructions</label><textarea id="import-instructions" rows="7" maxlength="50000"></textarea>
+    <details class="compact-section"><summary>Equipment list (optional)</summary><label for="import-equipment">Original equipment (one per line)</label><textarea id="import-equipment" rows="3" maxlength="10000"></textarea></details><label for="import-instructions">Original instructions</label><textarea id="import-instructions" rows="7" maxlength="50000"></textarea>
     <button type="submit" class="primary-button">Review Ingredients</button>
     <button type="button" class="secondary-button" id="recipe-import-cancel">Cancel</button>
   </form>
@@ -478,7 +478,7 @@
     <div id="import-review-rows"></div>
     <details class="compact-section"><summary>Instructions (review)</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
     <details class="compact-section" id="import-raw-instructions-panel" hidden><summary>Original pasted instructions</summary><p id="import-raw-instructions-preview" class="recipe-text"></p></details>
-    <div id="import-step-review"></div>
+    <details class="compact-section" id="import-equipment-panel"><summary>Review required equipment</summary><p class="muted">Check tools and supplies found in the original text. Remove anything not needed, link inventory items, or keep unlinked. No stock changes until you finish cooking.</p><div id="import-equipment-review"></div><button type="button" class="secondary-button" id="import-equipment-add">+ Add equipment</button></details><div id="import-step-review"></div>
     <p id="import-message" role="status" aria-live="polite"></p>
     <button type="submit" class="primary-button">Save Imported Recipe</button>
     <button type="button" class="secondary-button" id="import-back">Back to pasted text</button>
@@ -497,7 +497,7 @@
     <div id="recipe-editor-ingredients"></div>
     <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient Group</button>
     <details class="compact-section"><summary>Cooking instructions</summary><label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea><button type="button" class="secondary-button" id="recipe-analyze-steps">Review cooking steps and timers</button><div id="recipe-step-review"></div></details>
-    <details class="compact-section"><summary>Equipment</summary><label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea></details>
+    <details class="compact-section"><summary>Required equipment</summary><p class="muted">Add tools and consumable supplies, or detect mentions in your instructions. OR choices are alternatives.</p><div id="recipe-equipment"></div><button type="button" class="secondary-button" id="recipe-equipment-add">+ Add equipment</button><button type="button" class="secondary-button" id="recipe-equipment-detect">Find equipment in instructions</button></details>
     <details class="compact-section"><summary>Additional details</summary><label for="recipe-description">Description</label><textarea id="recipe-description"></textarea><label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://..."><label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea></details>
     <button type="submit" class="primary-button">Save Recipe</button>
     <button type="button" class="secondary-button" data-screen="recipes">Cancel</button>
@@ -561,7 +561,11 @@
             <input type="text" id="edit-item-aisle" placeholder="e.g. 9, 13 or Produce">
         </div>
 
-        <details class="compact-section" id="edit-shopping-options">
+        <details class="compact-section" id="edit-equipment-options"><summary>Item type &amp; equipment specifications</summary>
+  <label for="edit-usage-type">Recipe use</label><select id="edit-usage-type"><option value="">Not specified (usual item behavior)</option><option value="ingredient">Ingredient</option><option value="consumable">Consumable supply</option><option value="reusable">Reusable equipment</option></select>
+  <label for="edit-equipment-specification">Specification (optional)</label><input id="edit-equipment-specification" maxlength="160" placeholder="e.g. 8 × 8 inches, glass">
+  <p class="muted">Reusable equipment is never deducted when finishing cooking.</p></details>
+  <details class="compact-section" id="edit-shopping-options">
             <summary>Shopping options</summary>
             <label for="edit-bag-size">Packing size</label>
             <select id="edit-bag-size">
@@ -711,7 +715,11 @@
                     <input type="text" id="item-aisle" placeholder="e.g. 9, 13 or Produce">
                 </div>
 
-                <details class="compact-section" id="add-shopping-options">
+                <details class="compact-section" id="add-equipment-options"><summary>Item type &amp; equipment specifications</summary>
+  <label for="add-usage-type">Recipe use</label><select id="add-usage-type"><option value="">Not specified (usual item behavior)</option><option value="ingredient">Ingredient</option><option value="consumable">Consumable supply</option><option value="reusable">Reusable equipment</option></select>
+  <label for="add-equipment-specification">Specification (optional)</label><input id="add-equipment-specification" maxlength="160" placeholder="e.g. 8 × 8 inches, glass">
+  <p class="muted">Reusable equipment is never deducted when finishing cooking.</p></details>
+  <details class="compact-section" id="add-shopping-options">
                     <summary>Shopping options</summary>
                     <label for="add-bag-size">Packing size</label>
                     <select id="add-bag-size">
@@ -1165,7 +1173,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.11</p>
+<p>Home Shopping — Version 0.6.12</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

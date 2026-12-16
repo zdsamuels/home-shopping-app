@@ -555,6 +555,337 @@ function encodeEditorGroup(group){
     const {allGroupId,allGroupName,...original}=source;
     return [{...original,itemId:ids[0]||null,alternativeItemIds:ids.slice(1),name:itemFor(ids[0])?.name||rows[0].dataset.itemName,groupName:name,...readIngredientFields(group,'group'),recipeMethods:encodedRecipeMethods(rows)}];
 }
+// Equipment requirements are independent of ingredients. They never invent
+// substitutions, dimensions, stock levels or cooking times.
+const EQUIPMENT_KINDS=['ingredient','reusable','consumable'];
+const EQUIPMENT_PATTERNS=[
+ ['air fryer',/\bair[ -]?fryers?\b/gi],['pizza oven',/\bpizza ovens?\b/gi],
+ ['stand mixer',/\bstand mixers?\b/gi],['hand mixer',/\bhand mixers?\b/gi],
+ ['food processor',/\bfood processors?\b/gi],['slow cooker',/\b(?:slow cookers?|crock[ -]?pots?)\b/gi],
+ ['pressure cooker',/\b(?:pressure cookers?|instant pots?)\b/gi],
+ ['Dutch oven',/\bdutch ovens?\b/gi],['microwave',/\bmicrowave ovens?\b|\bmicrowaves?\b(?!\s+for)/gi],
+ ['oven',/\bovens?\b(?![ -](?:safe|proof))/gi],['grill',/\bgrills?\b(?!\s+(?:marks?|for|until))/gi],
+ ['roasting pan',/\b(?:turkey )?roasting pans?\b/gi],['baking sheet',/\b(?:baking sheets?|sheet pans?|cookie sheets?|baking trays?)\b/gi],
+ ['baking pan',/\b(?:baking pans?|baking dish(?:es)?|cake pans?|brownie pans?)\b/gi],
+ ['loaf pan',/\bloaf pans?\b/gi],['muffin tin',/\bmuffin (?:tins?|pans?)\b/gi],
+ ['springform pan',/\bspringform pans?\b/gi],['pizza pan',/\bpizza pans?\b/gi],
+ ['pizza stone',/\bpizza stones?\b/gi],['pizza peel',/\bpizza peels?\b/gi],
+ ['saucepan',/\bsauce[ -]?pans?\b/gi],['skillet',/\b(?:frying pans?|skillets?|fry pans?)\b/gi],
+ ['pan',/\bpans?\b(?![ -]sear)/gi],['mixing bowl',/\bmixing bowls?\b/gi],
+ ['bowl',/\bbowls?\b/gi],['stockpot',/\bstock[ -]?pots?\b/gi],['pot',/\bpots?\b(?!\s+(?:roast|pies?))/gi],
+ ['blender',/\b(?:immersion )?blenders?\b/gi],['colander',/\b(?:colanders?|strainers?)\b/gi],
+ ['dough hook',/\bdough hooks?\b/gi],['rolling pin',/\brolling pins?\b/gi],
+ ['meat thermometer',/\b(?:meat |food |instant[ -]read )?thermometers?\b/gi],
+ ['wire rack',/\b(?:wire|cooling) racks?\b/gi],['cutting board',/\bcutting boards?\b/gi],
+ ['measuring cup',/\bmeasuring cups?\b/gi],['measuring spoon',/\bmeasuring spoons?\b/gi],
+ ['whisk',/\bwhisks?\b/gi],['spatula',/\bspatulas?\b/gi],['wooden spoon',/\bwooden spoons?\b/gi],['ladle',/\bladles?\b/gi],['peeler',/\bpeelers?\b/gi],['tongs',/\btongs\b/gi],
+ ['knife',/\b(?:chef'?s? )?knives\b|\b(?:chef'?s? )?knife\b/gi],
+ ['parchment paper',/\bparchment paper\b/gi],['aluminum foil',/\b(?:alumin(?:um|ium) foil|tin[ -]?foil)\b/gi],
+ ['plastic wrap',/\b(?:plastic wrap|cling film)\b/gi],['cooking twine',/\b(?:kitchen|butcher'?s?|cooking) twine\b/gi]
+];
+const EQUIP_DIMENSION=/(\d+(?:\.\d+)?)\s*(?:[- ]?(?:inches?|in\.?|cm|centimeters?)|["″])?\s*(?:[x×]|-?by-?)\s*(\d+(?:\.\d+)?)\s*(?:[- ]?(inches?|in\.?|cm|centimeters?)|(["″]))?|\b(\d+(?:\.\d+)?)\s*(?:[- ]?(inches?|in\.?|cm|centimeters?)|(["″]))/i;
+function equipmentDimensions(value){
+    const m=String(value||'').match(EQUIP_DIMENSION);
+    if(!m)return '';
+    const unit=m[3]||m[6]||(/\bcm\b|centimeters?/i.test(m[0])?'cm':'in');
+    return [Number(m[1]||m[5]),...(m[2]?[Number(m[2])]:[])].sort((a,b)=>a-b).join('x')+(/^(?:cm|centimeter)/i.test(unit)?'cm':'in');
+}
+function equipmentClass(value){
+    const text=String(value||'');
+    for(const [key,pattern] of EQUIPMENT_PATTERNS){pattern.lastIndex=0;if(pattern.test(text))return key;}
+    return '';
+}
+function equipmentKind(name){
+    return /\b(?:disposable|single[ -]use|parchment paper|alumin(?:um|ium) foil|tin[ -]?foil|plastic wrap|cling film|twine)\b|\bfoil\s+(?:roasting |baking )?pans?\b/i.test(name)?'consumable':'reusable';
+}
+function itemEquipmentKind(item){
+    if(!item)return '';
+    if(EQUIPMENT_KINDS.includes(item.usageType))return item.usageType;
+    // Old generic equipment is protected by default, not rewritten on upgrade.
+    if(String(item.category||'').toLowerCase()==='equipment')return equipmentKind(item.name);
+    return '';
+}
+function equipmentOption(raw){
+    const name=String(raw?.name??'').trim();
+    return {name,itemId:typeof raw?.itemId==='string'&&raw.itemId?raw.itemId:null,
+        kind:raw?.kind==='consumable'?'consumable':'reusable',
+        specification:String(raw?.specification??'').trim(),
+        amount:typeof raw?.amount==='string'?raw.amount.trim():'',};
+}
+function equipmentOptionLabel(o){return [o.name,o.specification&&'('+o.specification+')',o.amount&&'· '+o.amount].filter(Boolean).join(' ');}
+function equipmentGroupLabel(g){return g.options.map(equipmentOptionLabel).join(' OR ')+(g.optional?' (optional)':'');}
+function equipmentMatchKey(o){
+    const combined=o.name+' '+o.specification;
+    return [equipmentClass(combined)||importNameKey(o.name),equipmentDimensions(combined),
+        ['nonstick','cast iron','glass','metal','ceramic','round','square','rectangular'].filter(x=>x==='nonstick'?/\bnon[ -]?stick\b/i.test(combined):new RegExp('\\b'+x.replace(' ','[ -]')+'\\b','i').test(combined)).join(','),o.kind].join('|');
+}
+function equipmentItemCompatibility(option,item){
+    if(!item)return 'Unlinked — review';
+    const type=itemEquipmentKind(item);
+    if(type&&type!==option.kind)return 'Different item type — review';
+    const need=option.name+' '+option.specification,have=item.name+' '+(item.equipmentSpecification||'');
+    const dim=equipmentDimensions(option.specification)||equipmentDimensions(option.name),actual=equipmentDimensions(item.equipmentSpecification)||equipmentDimensions(item.name);
+    if(equipmentDimensions(option.specification)&&equipmentDimensions(option.name)&&equipmentDimensions(option.specification)!==equipmentDimensions(option.name))return 'Conflicting recipe dimensions — review';
+    if(equipmentDimensions(item.equipmentSpecification)&&equipmentDimensions(item.name)&&equipmentDimensions(item.equipmentSpecification)!==equipmentDimensions(item.name))return 'Conflicting inventory dimensions — review';
+    if(dim&&dim!==actual)return actual?'Size differs · '+(item.equipmentSpecification||item.name):'Size not verified';
+    if(/\bnon[ -]?stick\b/i.test(need)&&!/\bnon[ -]?stick\b/i.test(have))return 'Nonstick surface not verified';
+    for(const material of ['cast iron','glass','metal','ceramic','round','square','rectangular']){
+        const pattern=new RegExp('\\b'+material.replace(' ','[ -]')+'\\b','i');
+        if(pattern.test(need)&&!pattern.test(have))return material+' requirement not verified';
+    }
+
+    const a=equipmentClass(need),b=equipmentClass(have);
+    if(importNameKey(option.name)!==importNameKey(item.name)&&(!a||!b||a!==b)){
+        // A generic "pan", "pot" or "bowl" can be explicitly linked, but
+        // a specific type is not silently replaced with a generic one.
+        if(!(a==='pan'&&/pan|skillet/.test(b)||a==='pot'&&/pot|oven/.test(b)||a==='bowl'&&b==='mixing bowl'))return 'Different item — review';
+    }
+    // Arbitrary typed specification is a requirement, not a guessed match.
+    const extra=String(option.specification||'').replace(EQUIP_DIMENSION,'').trim();
+    if(extra&&!importNameKey(have).includes(importNameKey(extra)))return 'Specification not verified';
+    return '';
+}
+function equipmentExactMatch(option,items){
+    const candidates=items.filter(item=>!equipmentItemCompatibility(option,item)&&
+        (importNameKey(item.name)===importNameKey(option.name)||
+         equipmentMatchKey(option)===equipmentMatchKey({name:item.name,specification:item.equipmentSpecification||'',kind:itemEquipmentKind(item)||equipmentKind(item.name)})));
+    return candidates.length===1?candidates[0]:null;
+}
+function equipmentAvailability(option,lookup=itemFor,stock=inventoryFor){
+    const item=option.itemId?lookup(option.itemId):null;
+    const issue=equipmentItemCompatibility(option,item);
+    if(issue)return {item,ready:false,missing:!item||stock(item.id)?.status==='out',label:issue};
+    const q=item.quantityTracking, state=stock(item.id)?.status||'unknown';
+    if(state==='out'||q?.kind!=='spare'&&q?.count===0)return {item,ready:false,missing:true,label:'Out'};
+    const amount=option.kind==='reusable'&&/^\d+$/.test(option.amount)?Number(option.amount):equipmentUsageAmount(option,item);
+    if(amount!==null&&q?.kind!=='spare'&&typeof q?.count==='number'&&q.count<amount)return {item,ready:false,missing:true,label:'Not enough on hand'};
+    if(state==='good'&&amount!==null&&amount>1&&(q?.kind==='spare'||typeof q?.count!=='number'))return {item,ready:false,missing:false,label:'Quantity not checked'};
+    return {item,ready:state==='good',missing:false,label:state==='good'?'Available':state==='low'?'Low — review':'Not checked'};
+}
+function equipmentUsageAmount(option,item){
+    // Only suggest a deduction in identical, explicitly stated inventory
+    // units, or a stated count of individual items. Never convert packages.
+    const q=item?.quantityTracking;
+    if(!q||q.kind==='spare'||option.kind!=='consumable'||itemEquipmentKind(item)==='reusable')return null;
+    const m=String(option.amount||'').match(/^(\d+(?:\.\d+)?)\s*(.*?)$/);
+    if(!m||Number(m[1])<=0)return null;
+    const unit=String(q.unit||'').toLowerCase(),requested=m[2].toLowerCase();
+    if(requested){
+        const same=typeof canonicalQuantityUnit==='function'?canonicalQuantityUnit(unit)===canonicalQuantityUnit(requested):unit===requested;
+        if(!unit||!same)return null;
+    }else if(!/^(?:unit|piece|pan)s?$/.test(unit))return null;
+    return Number(m[1]);
+}
+function equipmentFromText(source,{explicit=false,items=[]}={}){
+    const result=[];
+    const clean=normalizeImportedMarkup(String(source||''));
+    let methodSpecific=false;
+    const hasAlternativeMethods=(clean.match(/(?:^|\n)\s*(?:[\w -]+) method\s*:/gi)||[]).length>1;
+    for(const raw of clean.split(/\n|(?<=[.!?])\s+(?=[A-Z])/)){
+        const line=stripImportedListMarker(raw);if(!line||importedWebsiteChrome(line))continue;
+        if(hasAlternativeMethods&&/^[\w -]+ method\s*:/i.test(line))methodSpecific=true;
+        const hits=[];
+        for(const [,pattern] of EQUIPMENT_PATTERNS){
+            for(const m of line.matchAll(new RegExp(pattern.source,pattern.flags))){
+                if(hits.some(h=>m.index<h.end&&m.index+m[0].length>h.start))continue;
+                // A bare action ("whisk together", "microwave for ...",
+                // "grill until ...") is not an explicit tool name.
+                const before=line.slice(0,m.index),after=line.slice(m.index+m[0].length);
+                if(!explicit&&/^(?:whisk|microwave|grill)$/i.test(m[0])&&!/\b(?:a|an|the|your|with|in|on|using|preheat)\s*$/i.test(before))continue;
+                if(!explicit&&/^(?:pot|pan|bowl)$/i.test(m[0])&&!/\b(?:a|an|the|your|in|into|on|with|to|of|or|and|use)\b(?:\s+[\w\d"″×.-]+){0,7}\s*$/i.test(before))continue;
+                let prefix=before.match(/(?:\b(?:disposable|single[ -]use|non[ -]?stick|cast[ -]iron|glass|metal|ceramic|round|square|rectangular|foil|large|small|medium)\s+|\b\d+(?:\.\d+)?\s*(?:["″]|(?:-?inch(?:es)?|cm))?\s*(?:[x×]|-?by-?)\s*\d+(?:\.\d+)?\s*(?:["″]|(?:-?inch(?:es)?|cm))?\s+|\b\d+(?:\.\d+)?\s*(?:["″]|-?inch(?:es)?|cm)\s+)+$/i)?.[0]||'';
+                const start=m.index-prefix.length,end=m.index+m[0].length;
+                const name=(prefix+m[0]).trim();
+                const countPrefix=line.slice(0,start).match(/\b(\d+|a|an|one|two|three)\s+$/i)?.[1]?.toLowerCase();
+                const measuredPrefix=line.slice(0,start).match(/\b(\d+(?:\.\d+)?)\s+(sheets?|rolls?|pieces?|units?)\s+of\s*$/i);
+                const kind=equipmentKind(name),amount=kind==='consumable'&&measuredPrefix?measuredPrefix[1]+' '+measuredPrefix[2]:(countPrefix&&!/^(?:a|an|one)$/.test(countPrefix)||kind==='consumable'&&countPrefix)?({a:'1',an:'1',one:'1',two:'2',three:'3'}[countPrefix]||countPrefix):'';
+                const option={name,itemId:null,kind,specification:'',amount};
+                option.itemId=equipmentExactMatch(option,items)?.id||null;
+                hits.push({start,end,option});
+            }
+        }
+        hits.sort((a,b)=>a.start-b.start);
+        if(explicit&&!hits.length){const name=line.trim();if(name&&name.length<=200){const option={name,itemId:null,kind:equipmentKind(name),specification:'',amount:''};option.itemId=equipmentExactMatch(option,items)?.id||null;hits.push({start:0,end:line.length,option});}}
+        for(let i=0;i<hits.length;i++){
+            const first=hits[i];const options=[first.option];
+            while(i+1<hits.length&&/^\s*(?:,\s*)?or\s+(?:(?:a|an|the|your)\s+)?$/i.test(line.slice(hits[i].end,hits[i+1].start))){options.push(hits[++i].option);}
+            const conditional=/\b(?:optional|if (?:you (?:have|own)|available|desired)|if using|if needed)\b/i;
+            const after=line.slice(hits[i].end,hits[i+1]?.start??line.length);
+            const optional=methodSpecific||/^if\b/i.test(line)&&conditional.test(line)||conditional.test(after)||/\boptional\s*$/i.test(line.slice(0,first.start));
+            const group={options,optional,source:line.slice(0,500)};
+            const key=options.map(equipmentMatchKey).sort().join(' OR ');
+            const prior=result.find(g=>g.options.map(equipmentMatchKey).sort().join(' OR ')===key);
+            if(!prior&&result.length<80)result.push(group);
+            else if(prior){if(!optional)prior.optional=false;for(const opt of prior.options){const other=options.find(o=>equipmentMatchKey(o)===equipmentMatchKey(opt));if(other&&!opt.amount&&other.amount)opt.amount=other.amount;}}
+        }
+    }
+    return result;
+}
+function mergeEquipmentSuggestions(base,more){
+    const seen=new Set(base.map(g=>g.options.map(equipmentMatchKey).sort().join(' OR ')));
+    return [...base,...more.filter(g=>{const key=g.options.map(equipmentMatchKey).sort().join(' OR ');if(seen.has(key))return false;seen.add(key);return true;})];
+}
+function savedEquipmentRequirements(recipe){
+    if(!Array.isArray(recipe?.equipmentRequirements))return null;
+    return recipe.equipmentRequirements.flatMap(g=>{
+        if(!g||!Array.isArray(g.options))return [];
+        const options=g.options.filter(Boolean).map(equipmentOption).filter(o=>o.name);
+        return options.length?[{options,optional:g.optional===true,source:typeof g.source==='string'?g.source:''}]:[];
+    });
+}
+function equipmentDraftFor(recipe,items=[]){
+    const saved=savedEquipmentRequirements(recipe);
+    if(saved!==null)return saved;
+    const legacy=lines(asLines(recipe?.equipment)).map(line=>{
+        const source=stripImportedListMarker(normalizeImportedMarkup(line));
+        const options=splitImportTopLevel(source,/^\s+or\s+/i).filter(Boolean).map(name=>{const option=equipmentOption({name,kind:equipmentKind(name)});option.itemId=equipmentExactMatch(option,items)?.id||null;return option;});
+        return {options,optional:/\boptional\b/i.test(source),source};
+    }).filter(group=>group.options.length);
+    return mergeEquipmentSuggestions(legacy,equipmentFromText(asLines(recipe?.instructions),{items}));
+}
+function equipmentReadiness(groups,lookup=itemFor,stock=inventoryFor){
+    return groups.map(group=>({group,options:group.options.map(option=>({option,...equipmentAvailability(option,lookup,stock)}))})).map(row=>({...row,ready:row.options.some(o=>o.ready)}));
+}
+function equipmentNearMatches(option,items){
+    const needed=equipmentClass(option.name);
+    if(!needed)return [];
+    return items.filter(item=>{
+        const kind=itemEquipmentKind(item),actual=equipmentClass(item.name);
+        return (!kind||kind===option.kind)&&(actual===needed||needed==='pan'&&/pan|skillet/.test(actual)||actual==='pan'&&/pan|skillet/.test(needed));
+    }).slice(0,3);
+}
+function equipmentReadinessHTML(groups,{recipeId='',selected=null,unreviewed=false}={}){
+    if(!groups.length)return '';
+    const rows=equipmentReadiness(groups),required=rows.filter(r=>!r.group.optional),ready=rows.filter((r,i)=>!r.group.optional&&(selected?r.options[selected[i]]?.ready:r.ready)).length;
+    const attention=ready!==required.length||unreviewed;
+    return '<details class="compact-section equipment-readiness" '+(selected&&attention?'open':'')+'><summary>Required equipment · '+(unreviewed?'Review detected equipment':required.length?ready+' of '+required.length+' ready':'Optional only')+'</summary>'+
+        (unreviewed?'<p class="muted">Suggestions from the original recipe — edit to confirm. No supplies will be deducted from suggestions.</p>':'')+
+        rows.map(({group,options},i)=>{
+            const choice=selected?.[i];
+            return '<div class="equipment-readiness-row"><strong>'+escapeHTML(equipmentGroupLabel(group))+'</strong>'+
+              (selected&&!unreviewed&&(options.length>1||group.optional)?'<label>Use for this meal<select data-equipment-choice="'+i+'">'+(group.optional?'<option value="-1" '+(choice===-1?'selected':'')+'>Skip optional equipment</option>':'')+options.map((o,j)=>'<option value="'+j+'" '+(choice===j?'selected':'')+'>'+escapeHTML(equipmentOptionLabel(o.option))+'</option>').join('')+'</select></label>':'')+
+              options.map((o,j)=>'<div class="equipment-option-status"><span class="'+(o.ready?'success-text':o.missing?'danger-text':'warning-text')+'">'+escapeHTML([options.length>1?o.option.name:'',o.item&&o.item.name!==o.option.name?o.item.name:'',o.label].filter(Boolean).join(' · '))+'</span>'+
+                (!unreviewed&&recipeId&&!o.ready?(o.item&&!equipmentItemCompatibility(o.option,o.item)&&shoppingListHasItem(o.item.id)?'<span class="recipe-on-list">✓ On list</span>':o.missing||!o.item||equipmentItemCompatibility(o.option,o.item)?'<button type="button" class="secondary-button" data-equipment-shop="'+i+':'+j+'" data-equipment-recipe="'+escapeHTML(recipeId)+'">+ Shop '+escapeHTML(o.option.name)+'</button>':''):'')+'</div>'+(!o.item?equipmentNearMatches(o.option,appItems).map(item=>'<p class="muted equipment-near-match">Inventory: '+escapeHTML(item.name+(item.equipmentSpecification?' · '+item.equipmentSpecification:'')+' — '+(equipmentItemCompatibility(o.option,item)||'Possible match; link in Edit Recipe'))+'</p>').join(''):'')).join('')+
+              (group.source?'<details class="equipment-source"><summary>Original wording</summary><p class="recipe-text">'+escapeHTML(group.source)+'</p></details>':'')+'</div>';
+        }).join('')+'</details>';
+}
+function defaultEquipmentChoices(groups){
+    return equipmentReadiness(groups).map(r=>r.group.optional?-1:Math.max(0,r.options.findIndex(o=>o.ready)));
+}
+function selectedEquipment(groups,choices){return groups.flatMap((g,i)=>g.options[choices[i]]?[g.options[choices[i]]]:[]);}
+function equipmentSessionRows(groups,choices,unreviewed=false){
+    return selectedEquipment(groups,choices).map(o=>({name:equipmentOptionLabel(o),id:unreviewed?null:o.itemId,kind:o.kind,amount:o.amount,specification:o.specification,requirementName:o.name,checked:false,unreviewed}));
+}
+function equipmentEditorGroupStatus(g){
+    return g.options.every(o=>o.name&&o.itemId&&equipmentAvailability(o).ready)?'Available':g.options.some(o=>o.name&&o.itemId&&equipmentAvailability(o).ready)?'An option available':'Review';
+}
+function equipmentEditorHTML(groups,items){
+    const choices=items.slice().sort((a,b)=>a.name.localeCompare(b.name));
+    return groups.map(g=>'<details class="equipment-edit-group" '+(g.options.some(o=>!o.name)?'open':'')+'><summary>'+escapeHTML(equipmentGroupLabel(g).replace(/^\s*$/,'New equipment'))+' · '+equipmentEditorGroupStatus(g)+'</summary><div class="equipment-edit-head"><label class="kitchen-check"><input type="checkbox" class="equipment-optional" '+(g.optional?'checked':'')+'> Optional</label><button type="button" class="secondary-button" data-equipment-remove>Remove</button></div>'+
+       g.options.map((o,i)=>'<div class="equipment-edit-option">'+(i?'<span class="muted">OR</span>':'')+'<label>Equipment or supply<input class="equipment-name" value="'+escapeHTML(o.name)+'" maxlength="200" placeholder="e.g. 9 × 9-inch baking pan"></label>'+
+       '<label>Type<select class="equipment-kind"><option value="reusable" '+(o.kind==='reusable'?'selected':'')+'>Reusable equipment</option><option value="consumable" '+(o.kind==='consumable'?'selected':'')+'>Consumable supply</option></select></label>'+
+       '<label>Link inventory item<select class="equipment-item"><option value="">Keep unlinked</option>'+choices.map(item=>'<option value="'+escapeHTML(item.id)+'" '+(item.id===o.itemId?'selected':'')+'>'+escapeHTML(item.name)+'</option>').join('')+(o.itemId&&!choices.some(x=>x.id===o.itemId)?'<option value="'+escapeHTML(o.itemId)+'" selected>Missing inventory item</option>':'')+'</select></label>'+
+       '<p class="muted equipment-editor-status">'+escapeHTML(o.name?equipmentAvailability(o).label:'Choose or enter equipment')+'</p><label>Specification (optional)<input class="equipment-spec" maxlength="160" value="'+escapeHTML(o.specification)+'" placeholder="e.g. 9 × 9 inches"></label>'+
+       '<label>Amount (optional)<input class="equipment-amount" maxlength="80" value="'+escapeHTML(o.amount)+'" placeholder="e.g. 1 or 2 sheets"></label>'+
+       (i?'<button type="button" class="secondary-button" data-equipment-remove-option>Remove alternative</button>':'')+'</div>').join('')+
+       '<button type="button" class="secondary-button" data-equipment-add-option>+ OR alternative</button>'+
+       (g.source?'<details class="equipment-source"><summary>Original wording</summary><p class="recipe-text">'+escapeHTML(g.source)+'</p></details>':'')+'<input type="hidden" class="equipment-original" value="'+escapeHTML(g.source||'')+'"></details>').join('');
+}
+function readEquipmentEditor(container,strict=true){
+    return [...container.querySelectorAll('.equipment-edit-group')].flatMap(group=>{
+        const options=[...group.querySelectorAll('.equipment-edit-option')].flatMap(row=>{
+            const get=sel=>row.querySelector(sel).value;
+            const o=equipmentOption({name:get('.equipment-name'),itemId:get('.equipment-item'),kind:get('.equipment-kind'),specification:get('.equipment-spec'),amount:get('.equipment-amount')});
+            if(!o.name&&strict)throw Error('Name every equipment option, or remove the empty row.');
+            if(strict&&o.itemId){const item=itemFor(o.itemId),type=itemEquipmentKind(item);if(!item)throw Error('An equipment item is missing. Choose another item or keep it unlinked.');if(type&&type!==o.kind)throw Error('Item type differs for '+o.name+'. Change the type or link a different item.');}
+            return [o];
+        });
+        if(strict){const ids=options.map(o=>o.itemId).filter(Boolean);if(new Set(ids).size!==ids.length)throw Error('Choose a different inventory item for each OR alternative.');}
+        return options.length?[{options,optional:group.querySelector('.equipment-optional').checked,source:group.querySelector('.equipment-original').value}]:[];
+    });
+}
+function renderEquipmentEditor(container,groups){
+    container.innerHTML=equipmentEditorHTML(groups,appItems);
+}
+function blankEquipmentGroup(){return {options:[equipmentOption({})],optional:false,source:''};}
+function setupEquipmentEditor(container,addButton,detectButton,source){
+    addButton.addEventListener('click',()=>{const groups=readEquipmentEditor(container,false);groups.push(blankEquipmentGroup());renderEquipmentEditor(container,groups);});
+    detectButton?.addEventListener('click',()=>{const groups=readEquipmentEditor(container,false);const text=source();renderEquipmentEditor(container,mergeEquipmentSuggestions(groups,equipmentFromText(text,{items:appItems})));container._equipmentSource=text;});
+    container.addEventListener('click',event=>{
+        const b=event.target.closest('button');if(!b)return;
+        const group=b.closest('.equipment-edit-group');if(!group)return;
+        const i=[...container.querySelectorAll('.equipment-edit-group')].indexOf(group),groups=readEquipmentEditor(container,false);
+        const removing=b.hasAttribute('data-equipment-remove');
+        if(removing)groups.splice(i,1);
+        else if(b.hasAttribute('data-equipment-add-option'))groups[i].options.push(equipmentOption({}));
+        else if(b.hasAttribute('data-equipment-remove-option'))groups[i].options.splice([...group.querySelectorAll('.equipment-edit-option')].indexOf(b.closest('.equipment-edit-option')),1);
+        else return;
+        renderEquipmentEditor(container,groups);
+        if(!removing){const next=container.querySelectorAll('.equipment-edit-group')[i];if(next)next.open=true;}
+    });
+    container.addEventListener('change',event=>{
+        const input=event.target,group=input.closest('.equipment-edit-group');if(!group)return;
+        if(input.classList.contains('equipment-item')){
+            const row=input.closest('.equipment-edit-option'),item=itemFor(input.value);
+            if(item){
+                if(!row.querySelector('.equipment-name').value.trim()){
+                    row.querySelector('.equipment-name').value=item.name;
+                    const kind=itemEquipmentKind(item);if(kind==='consumable'||kind==='reusable')row.querySelector('.equipment-kind').value=kind;
+                }
+            }
+        }
+        const i=[...container.querySelectorAll('.equipment-edit-group')].indexOf(group),g=readEquipmentEditor(container,false)[i];
+        if(g){
+            group.querySelector('summary').textContent=equipmentGroupLabel(g)+' · '+equipmentEditorGroupStatus(g);
+            [...group.querySelectorAll('.equipment-editor-status')].forEach((label,j)=>{label.textContent=g.options[j].name?equipmentAvailability(g.options[j]).label:'Choose or enter equipment';});
+        }
+    });
+}
+// Create and link a missing requirement only after an explicit shopping action.
+// One transaction preserves existing shopping quantity, checked state and note.
+function shopEquipmentRequirement(recipeId,groupIndex,optionIndex,expected){
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(['recipes','items','inventory','shoppingList'],'readwrite');
+        const recipes=tx.objectStore('recipes'),items=tx.objectStore('items'),inventory=tx.objectStore('inventory'),shopping=tx.objectStore('shoppingList');
+        const rs=recipes.get(recipeId),is=items.getAll(),ss=shopping.getAll();
+        let pending=3,result,err,changed=false;
+        const apply=()=>{if(--pending)return;try{
+            const recipe=rs.result,groups=savedEquipmentRequirements(recipe),option=groups?.[groupIndex]?.options?.[optionIndex];
+            if(!option||JSON.stringify(option)!==JSON.stringify(expected))throw Error('Recipe equipment changed. Reopen the recipe and try again.');
+            let item=option.itemId?is.result.find(x=>x.id===option.itemId):null;
+            if(item&&equipmentItemCompatibility(option,item))item=null;
+            if(!item){
+                item=equipmentExactMatch(option,is.result);
+                if(!item){
+                    const name=[option.name,option.specification].filter(Boolean).join(' ');
+                    if(is.result.some(x=>importNameKey(x.name)===importNameKey(name)))throw Error('An item with this name exists but needs review. Link or correct it in Edit Recipe.');
+                    item={id:createId(),name,category:'Equipment',usageType:option.kind,equipmentSpecification:option.specification,storage:'',notes:'',trackInventory:true,restock:true,storeLocations:{},updatedAt:new Date().toISOString()};
+                    if(typeof allowedQuantitySuggestion==='function'){const unit=allowedQuantitySuggestion(item);if(unit)item.quantityTracking={count:null,kind:'total',unit};}
+                    items.add(item);inventory.add({id:item.id,itemId:item.id,status:'unknown',updatedAt:item.updatedAt});changed=true;
+                }
+                option.itemId=item.id;recipes.put({...recipe,equipmentRequirements:groups,updatedAt:new Date().toISOString()});changed=true;
+            }
+            if(!ss.result.some(entry=>entry.itemId===item.id)){
+                shopping.add({id:createId(),itemId:item.id,quantity:equipmentUsageAmount(option,item)??1,checked:false,addedDate:localDate(),updatedAt:new Date().toISOString()});changed=true;
+            }
+            result=item;
+        }catch(e){err=e;tx.abort();}};
+        rs.onsuccess=apply;is.onsuccess=apply;ss.onsuccess=apply;
+        tx.oncomplete=()=>{if(changed)window.cloudLocalChanged?.();resolve(result);};
+        tx.onabort=()=>reject(err||tx.error||Error('Shopping list update cancelled.'));
+        tx.onerror=()=>{};
+    });
+}
+async function handleEquipmentShopping(button){
+    const recipe=appRecipes.find(r=>r.id===button.dataset.equipmentRecipe),[i,j]=button.dataset.equipmentShop.split(':').map(Number);
+    const option=savedEquipmentRequirements(recipe)?.[i]?.options?.[j];if(!option)return;
+    if((!option.itemId||equipmentItemCompatibility(option,itemFor(option.itemId)))&&!confirm('Link or create “'+option.name+'” and add it to your shopping list? A new item is marked Not checked.'))return;
+    button.disabled=true;
+    try{await shopEquipmentRequirement(recipe.id,i,j,option);await refreshApp();return true;}
+    catch(error){alert(error.message||'Unable to add equipment.');}
+    finally{button.disabled=false;}
+}
+
 function openRecipeEditor(id) {
     editingRecipe = id ? appRecipes.find(r=>r.id===id) : null;
     if (id && !editingRecipe) return;
@@ -563,12 +894,15 @@ function openRecipeEditor(id) {
     deleteButton.hidden = !editingRecipe || activeScreen === 'kitchen';
     deleteButton.dataset.id = editingRecipe?.id || '';
     field('recipe-editor-title').textContent = id ? 'Edit Recipe' : 'New Recipe';
-    for (const [key,value] of Object.entries({'recipe-name':recipe.name,'recipe-description':recipe.description,'recipe-servings':recipe.servings,'recipe-source':recipe.sourceUrl,'recipe-instructions':asLines(recipe.instructions),'recipe-equipment':asLines(recipe.equipment),'recipe-notes':recipe.notes})) field(key).value = value ?? '';
+    for (const [key,value] of Object.entries({'recipe-name':recipe.name,'recipe-description':recipe.description,'recipe-servings':recipe.servings,'recipe-source':recipe.sourceUrl,'recipe-instructions':asLines(recipe.instructions),'recipe-notes':recipe.notes})) field(key).value = value ?? '';
+    const equipmentReview=field('recipe-equipment');
+    renderEquipmentEditor(equipmentReview,equipmentDraftFor(recipe,appItems));equipmentReview._equipmentSource=field('recipe-instructions').value;
     const stepContainer=field('recipe-step-review');stepContainer.replaceChildren();stepContainer._stepSource=null;
     const savedSteps=validInstructionPlan(recipe);
     if(savedSteps)renderInstructionReview(stepContainer,asLines(recipe.instructions),savedSteps);
     setGroupReordering(false);field('recipe-editor-ingredients').replaceChildren(); recipeGroupMetadata = new WeakMap();refreshReorderControls();
     field('recipe-editor-form').querySelectorAll('details').forEach(d=>d.open=false);
+    if(savedEquipmentRequirements(recipe)===null&&equipmentReview.querySelector('.equipment-edit-group'))equipmentReview.closest('details').open=true;
     recipeEditorSections(recipe.ingredients).forEach(section=>appendIngredientGroup(section.ingredient||{},false,section));
     showScreen('edit-recipe');
 }
@@ -583,10 +917,16 @@ async function saveRecipeEditor(event) {
     const previous = editingRecipe || {};
     const current = editingRecipe ? await getRecord("recipes", editingRecipe.id) : null;
     if(editingRecipe&&!current){alert("This recipe was removed. Return to Recipes before editing again.");return;}
-    const unchangedLines = (key,id) => field(id).value === asLines(previous[key]) ? previous[key] ?? [] : lines(field(id).value);
+    const equipmentReview=field('recipe-equipment'),source=field('recipe-instructions').value;
+    if(equipmentReview._equipmentSource!==source){
+        const before=readEquipmentEditor(equipmentReview,false),after=mergeEquipmentSuggestions(before,equipmentFromText(source,{items:appItems}));
+        equipmentReview._equipmentSource=source;
+        if(after.length>before.length){renderEquipmentEditor(equipmentReview,after);equipmentReview.closest('details').open=true;alert('New equipment mentions were found. Review them, then save again.');return;}
+    }
+    let equipmentRequirements;try{equipmentRequirements=readEquipmentEditor(equipmentReview);}catch(error){equipmentReview.closest('details').open=true;alert(error.message);return;}
     const instructions=field('recipe-instructions').value===asLines(previous.instructions)?previous.instructions??[]:field('recipe-instructions').value.split('\n');
     const instructionPlan=readInstructionReview(field('recipe-step-review'),asLines(instructions));
-    await saveRecord('recipes',{...previous,favorite:current?.favorite===true,instructionPlan,name,description:field('recipe-description').value.trim(),servings:readRecipeServings(field('recipe-servings').value),sourceUrl:field('recipe-source').value.trim(),ingredients,instructions,equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
+    await saveRecord('recipes',{...previous,favorite:current?.favorite===true,instructionPlan,name,description:field('recipe-description').value.trim(),servings:readRecipeServings(field('recipe-servings').value),sourceUrl:field('recipe-source').value.trim(),ingredients,instructions,equipment:equipmentRequirements.map(equipmentGroupLabel),equipmentRequirements,...(savedEquipmentRequirements(previous)===null&&previous.equipment?.length?{originalEquipmentText:asLines(previous.equipment)}:{}),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
     await refreshApp(); if (!window.returnToKitchen?.()) showScreen('recipes');
 }
 async function removeRecipe(id) {
@@ -775,7 +1115,7 @@ function buildRecipeShare(recipe,items=appItems,target=recipeServingTarget(recip
     }));
     return {title:shareRecipeValue(recipe.name)||"Recipe",
         servings:shareRecipeValue(view.servings??recipe.servings),scalingNote:view.active?servingScaleNote:"",description:shareRecipeValue(recipe.description),
-        ingredients,instructions:shareRecipeLines(recipe.instructions),equipment:shareRecipeLines(recipe.equipment).map(x=>x.trim()).filter(Boolean),
+        ingredients,instructions:shareRecipeLines(recipe.instructions),equipment:savedEquipmentRequirements(recipe)?.map(equipmentGroupLabel)??shareRecipeLines(recipe.equipment).map(x=>x.trim()).filter(Boolean),
         source:shareRecipeSource(recipe.sourceUrl),timers};
 }
 function shareRecipeSections(doc){
@@ -939,19 +1279,24 @@ function recipeServingControl(base,servings,attributes=''){
 
 function renderRecipes() {
     const container = field('recipe-list');
-    const openId = container.querySelector('.recipe-library-details:not([hidden])')?.closest('.recipe-card')?.dataset.recipeId;
+    const openDetails = container.querySelector('.recipe-library-details:not([hidden])');
+    const openId = openDetails?.closest('.recipe-card')?.dataset.recipeId;
+    const equipmentOpen = !!openDetails?.querySelector('.equipment-readiness[open]');
     container.innerHTML = favoriteRecipeOrder(appRecipes).map(recipe=> {
         const view=scaledRecipeView(recipe);
         const groups = view.groups;
         const required = groups.filter(g=>!g.optional);const repeatedAmounts=repeatedRecipeAmounts(groups);
         const ready = required.filter(g=>recipeGroupState(g)==='good').length;
         const attention=typeof freshnessState==="function"?[...new Set(groups.flatMap(ingredientIds))].filter(id=>freshnessNeedsCheck(freshnessState(itemFor(id),inventoryFor(id)))).length:0;
-        const summary = (required.length ? `${ready} of ${required.length} required ingredients/groups marked Good` : 'No required ingredients listed')+(attention?" · Check "+attention+" food date"+(attention===1?"":"s"):"");
+        const eqGroups=equipmentDraftFor(recipe,appItems),eqUnreviewed=savedEquipmentRequirements(recipe)===null;
+        const eqAttention=eqUnreviewed?eqGroups.length:equipmentReadiness(eqGroups).filter(row=>!row.group.optional&&!row.ready).length;
+        const summary = (required.length ? `${ready} of ${required.length} required ingredients/groups marked Good` : 'No required ingredients listed')+(attention?" · Check "+attention+" food date"+(attention===1?"":"s"):"")+(eqAttention?" · Review equipment":"");
         return `<article class="recipe-card recipe-library-card" data-recipe-id="${escapeHTML(recipe.id)}" data-recipe-name="${escapeHTML(recipe.name)}"><div class="recipe-top"><button type="button" class="recipe-open" aria-expanded="${openId===recipe.id}" data-recipe-toggle><span class="recipe-library-title">${escapeHTML(recipe.name)}</span><span class="muted recipe-library-meta">${escapeHTML(summary)}</span></button>${recipeFavoriteButton(recipe)}<button type="button" class="primary-button recipe-quick-cook" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button></div><div class="recipe-library-details" ${openId===recipe.id?'':'hidden'}><div class="recipe-library-body"><button type="button" class="secondary-button recipe-share-open" data-recipe-share="${escapeHTML(recipe.id)}">Share recipe</button>${recipeServingControl(view.base,view.servings,'data-recipe-servings="'+escapeHTML(recipe.id)+'"')}${view.active?`<p class="muted">${escapeHTML(servingScaleNote)}</p>`:''}${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
         ${groups.map((g,index)=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `${g.importSection&&g.importSection!==groups[index-1]?.importSection?`<h4 class="import-section-heading">${escapeHTML(g.importSection)}</h4>`: ''}<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML((g.allGroupId?itemFor(ids[0])?.name:g.groupName) || g.importLabel || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML([g.allGroupId?g.allGroupName:'',g.quantity].filter(Boolean).join(' · '))}${g.quantityNeedsReview?' · Original amount — review':''}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Default recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${g.importPreparation?`<div class="item-meta">${escapeHTML(g.importPreparation)}</div>`:''}${g.importedLine?`<details class="compact-section"><summary>Original ingredient</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p></details>`:''}${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const profile=recipeMethodFor(g,id),info=profile?recipeMethodSummary(profile):cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${typeof freshnessBadge==='function'&&item?freshnessBadge(item,inventoryFor(id)):''}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${recipeShoppingAction(item,s)}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
-        ${repeatedAmounts.length?`<details class="compact-section"><summary>Combined amounts for shopping</summary>${repeatedAmounts.map(x=>`<p>${escapeHTML(x.name)}: ${escapeHTML(x.total)}</p>`).join('')}</details>`:''}${recipe.importedIngredientText?`<details class="compact-section"><summary>Original ingredient list</summary><p class="recipe-text">${escapeHTML(recipe.importedIngredientText)}</p></details>`:''}${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.importedInstructionText?`<details class="compact-section"><summary>Original pasted instructions</summary><p class="recipe-text">${escapeHTML(recipe.importedInstructionText)}</p></details>`:''}${recipe.equipment?.length?`<h4>Equipment</h4><p class="recipe-text">${escapeHTML(asLines(recipe.equipment))}</p>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
+        ${repeatedAmounts.length?`<details class="compact-section"><summary>Combined amounts for shopping</summary>${repeatedAmounts.map(x=>`<p>${escapeHTML(x.name)}: ${escapeHTML(x.total)}</p>`).join('')}</details>`:''}${recipe.importedIngredientText?`<details class="compact-section"><summary>Original ingredient list</summary><p class="recipe-text">${escapeHTML(recipe.importedIngredientText)}</p></details>`:''}${equipmentReadinessHTML(eqGroups,{recipeId:recipe.id,unreviewed:eqUnreviewed})}${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.importedInstructionText?`<details class="compact-section"><summary>Original pasted instructions</summary><p class="recipe-text">${escapeHTML(recipe.importedInstructionText)}</p></details>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
         <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}" ${groups.some(g=>unlistedRecipeCandidates(g).length)?'':'disabled'}>${groups.some(g=>unlistedRecipeCandidates(g).length)?'Add Missing Ingredients':'No unlisted Out ingredients'}</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></div></div></article>`;
     }).join('') || '<p class="empty-state">No saved recipes yet.</p>';
+    if(equipmentOpen){const section=container.querySelector('.recipe-library-details:not([hidden]) .equipment-readiness');if(section)section.open=true;}
     filterRecipeLibrary();
 }
 function filterRecipeLibrary() {
@@ -977,6 +1322,7 @@ function setupRecipeEditor() {
         }catch(error){input.value=recipeServingTarget(recipe);alert(error.message);}
     });
     field('recipe-list').addEventListener('click',async event=>{
+        const equipmentShop=event.target.closest('[data-equipment-shop]');if(equipmentShop){await handleEquipmentShopping(equipmentShop);return;}
         const step=event.target.closest('[data-serving-step]');
         if(step){
             const input=step.closest('.serving-control').querySelector('input');
@@ -1015,6 +1361,7 @@ function setupRecipeEditor() {
     field('add-cooking-method').addEventListener('click',()=>appendCookingMethod());
     setupItemRecipeWorkflow();
     setupRecipeImport();
+    setupEquipmentEditor(field('recipe-equipment'),field('recipe-equipment-add'),field('recipe-equipment-detect'),()=>field('recipe-instructions').value);
     setupRecipeSharing();
     field('recipe-analyze-steps').addEventListener('click',()=>renderInstructionReview(field('recipe-step-review'),field('recipe-instructions').value));
     field('recipe-instructions').addEventListener('input',()=>{
@@ -1222,7 +1569,7 @@ function splitWholeRecipe(text){
     const source=String(text??'').replace(/\r\n?/g,'\n').trim();
     if(!source)throw Error('Paste a recipe first.');
     if(source.length>75000)throw Error('Paste up to 75,000 characters, or use the separate ingredient and instruction fields.');
-    const rows=source.split('\n'),ingredients=[],instructions=[],other=[];
+    const rows=source.split('\n'),ingredients=[],instructions=[],other=[],equipment=[];
     let state='other',seenIngredients=false,seenInstructions=false;
     const heading=line=>normalizeImportedMarkup(line).replace(/:\s*$/,'').trim();
     for(const line of rows){
@@ -1235,12 +1582,14 @@ function splitWholeRecipe(text){
             if(!seenIngredients||seenInstructions)throw Error('Recipe sections are ambiguous. Use the separate ingredient and instruction fields.');
             seenInstructions=true;state='instructions';continue;
         }
+        if(/^(?:required equipment|equipment|tools|tools and equipment)$/i.test(h)){state='equipment';other.push(line);continue;}
         // Exact standalone headings only. Never remove inline notes or directions.
         if(/^(?:notes|recipe notes|nutrition(?: facts| information)?|equipment|servings|yield|tips|comments|source|storage|variations)$/i.test(h)){
             state='other';other.push(line);continue;
         }
         if(state==='ingredients')ingredients.push(line);
         else if(state==='instructions')instructions.push(line);
+        else if(state==='equipment'){equipment.push(line);other.push(line);}
         else other.push(line);
     }
     const ingredientText=ingredients.join('\n').trim(),instructionText=instructions.join('\n').trim();
@@ -1248,21 +1597,22 @@ function splitWholeRecipe(text){
     if(ingredientText.length>20000||instructionText.length>50000)throw Error('The separated sections exceed the field limits. Use a shorter recipe.');
     // Validate the ingredient limit before touching any field.
     parseImportedIngredients(ingredientText);
-    return {ingredients:ingredientText,instructions:instructionText,other:other.join('\n').trim()};
+    return {ingredients:ingredientText,instructions:instructionText,other:other.join('\n').trim(),equipment:equipment.join('\n').trim()};
 }
 function applyWholeRecipePaste(){
     const message=field('import-whole-message');
     try{
         const extracted=splitWholeRecipe(field('import-whole-text').value);
         const ingredients=field('import-ingredients'),instructions=field('import-instructions');
-        if((ingredients.value.trim()&&ingredients.value!==extracted.ingredients)||(instructions.value.trim()&&instructions.value!==extracted.instructions)){
+        if((ingredients.value.trim()&&ingredients.value!==extracted.ingredients)||(instructions.value.trim()&&instructions.value!==extracted.instructions)||(extracted.equipment&&field('import-equipment').value.trim()&&field('import-equipment').value!==extracted.equipment)){
             if(!confirm('Replace the text already in the Ingredients and Instructions fields?'))return;
         }
         ingredients.value=extracted.ingredients;instructions.value=extracted.instructions;
+        if(extracted.equipment){field('import-equipment').value=extracted.equipment;field('import-equipment').closest?.('details')?.setAttribute('open','');}
         field('import-whole-other').value=extracted.other;
         field('import-whole-other-panel').hidden=!extracted.other;
         field('import-whole-other-panel').open=!!extracted.other;
-        message.textContent='Sections separated. Review the editable fields below before continuing.'+(extracted.other?' Other text is shown separately and will not be saved unless you add it to the fields.':'');
+        message.textContent='Sections separated. Review the editable fields below before continuing.'+(extracted.equipment?' Equipment section copied too.':'')+(extracted.other?' Other text is shown separately and will not be saved unless you add it to the fields.':'');
     }catch(error){message.textContent=error.message;}
 }
 
@@ -1309,7 +1659,12 @@ function buildImportedRecipe(draft,choices,currentItems,makeId=createId,now=new 
         return [{itemId:item?.id||null,alternativeItemIds:alternatives.map(alt=>alt.id),name:item?.name||cleanedName,importLabel:cleanedName,quantity:choice.quantity??line.quantity??'',importedLine:line.original,importSection:line.section||'',importPreparation:choice.preparation??line.preparation??'',optional:false,untimed:true,cookMinutes:null,prepMinutes:null,restMinutes:null}];
     });
     if(!ingredients.length)throw Error('Keep at least one ingredient.');
-    return {recipe:{id:makeId(),importedIngredientText:draft.rawIngredients??draft.rows.map(row=>row.original).join('\n'),name:draft.name,instructionPlan:draft.instructionPlan||null,description:'',servings:readRecipeServings(draft.servings),sourceUrl:draft.source,ingredients,instructions:draft.instructions.split(/\r?\n/),...(draft.rawInstructions!==undefined&&draft.rawInstructions!==draft.instructions?{importedInstructionText:draft.rawInstructions}:{}),equipment:[],notes:'',draft:false,createdAt:now,updatedAt:now},items:created,inventory:created.map(item=>({id:item.id,itemId:item.id,status:'unknown',updatedAt:now}))};
+    for(const group of draft.equipmentRequirements||[])for(const option of group.options){
+        if(!option.itemId)continue;
+        const item=byId.get(option.itemId),kind=itemEquipmentKind(item);
+        if(!item||kind&&kind!==option.kind)throw Error('An equipment item changed. Review the equipment links before saving.');
+    }
+    return {recipe:{id:makeId(),importedIngredientText:draft.rawIngredients??draft.rows.map(row=>row.original).join('\n'),name:draft.name,instructionPlan:draft.instructionPlan||null,description:'',servings:readRecipeServings(draft.servings),sourceUrl:draft.source,ingredients,instructions:draft.instructions.split(/\r?\n/),...(draft.rawInstructions!==undefined&&draft.rawInstructions!==draft.instructions?{importedInstructionText:draft.rawInstructions}:{}),equipment:(draft.equipmentRequirements||[]).map(equipmentGroupLabel),...(Array.isArray(draft.equipmentRequirements)?{equipmentRequirements:draft.equipmentRequirements}:{}),notes:'',draft:false,createdAt:now,updatedAt:now},items:created,inventory:created.map(item=>({id:item.id,itemId:item.id,status:'unknown',updatedAt:now}))};
 }
 function saveImportedRecipe(draft,choices){
     // One IndexedDB transaction: abort rolls back recipe AND every new item.
@@ -1333,11 +1688,12 @@ function saveImportedRecipe(draft,choices){
 let importDraft=null,importSaving=false;
 function importShowPaste(){field('recipe-import-paste').hidden=false;field('recipe-import-review').hidden=true;window.scrollTo(0,0);}
 function resetRecipeImport(){
-    importDraft=null;field('import-step-review').replaceChildren();field('import-step-review')._stepSource=null;field('recipe-import-paste').reset();field('import-whole-message').textContent='';field('import-whole-other').value='';field('import-whole-other-panel').hidden=true;field('import-whole-other-panel').open=false;field('import-whole-panel').open=false;field('import-review-summary').textContent='';field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
+    importDraft=null;field('import-equipment-review').replaceChildren();field('import-equipment-panel').open=false;field('import-step-review').replaceChildren();field('import-step-review')._stepSource=null;field('recipe-import-paste').reset();field('import-whole-message').textContent='';field('import-whole-other').value='';field('import-whole-other-panel').hidden=true;field('import-whole-other-panel').open=false;field('import-whole-panel').open=false;field('import-review-summary').textContent='';field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
 }
 function setupRecipeImport(){
     const paste=field('recipe-import-paste'),review=field('recipe-import-review'),container=field('import-review-rows');
     field('import-whole-split').addEventListener('click',applyWholeRecipePaste);
+    setupEquipmentEditor(field('import-equipment-review'),field('import-equipment-add'),null,()=>field('import-instructions').value);
     field('recipe-import-open').addEventListener('click',()=>{
         if(importSaving)return;
         if(!importDraft&&!field('import-title').value&&!field('import-servings').value&&!field('import-ingredients').value&&!field('import-instructions').value&&!field('import-source').value&&!field('import-whole-text').value)resetRecipeImport();
@@ -1355,6 +1711,12 @@ function setupRecipeImport(){
             importDraft={name,servings:readRecipeServings(field('import-servings').value),source:importSource(field('import-source').value),rawIngredients:field('import-ingredients').value,rows:parseImportedIngredients(field('import-ingredients').value),rawInstructions,instructions:cleanImportedInstructions(rawInstructions)};
             container.replaceChildren();
             const items=sortItems(appItems);
+            const listedSupplies=importDraft.rows.flatMap(row=>equipmentFromText(row.original,{explicit:true,items}).filter(g=>g.options.every(o=>o.kind==='consumable'&&equipmentClass(o.name))));
+            const equipmentGroups=mergeEquipmentSuggestions(mergeEquipmentSuggestions(equipmentFromText(field('import-equipment').value,{explicit:true,items}),equipmentFromText(importDraft.instructions,{items})),listedSupplies);
+            renderEquipmentEditor(field('import-equipment-review'),equipmentGroups);
+            field('import-equipment-panel').open=false;
+            const eqSummary=field('import-equipment-panel').querySelector('summary');if(eqSummary)eqSummary.textContent='Review required equipment · '+equipmentGroups.length+' suggested';
+
             let lastSection='';const repeated=new Map();
             const reviewStatuses=[];
             const updateReviewSummary=()=>{const counts=reviewStatuses.reduce((acc,read)=>{const key=read();acc[key]=(acc[key]||0)+1;return acc;},{});field('import-review-summary').textContent=[counts.matched?counts.matched+' linked':'',counts.review?counts.review+' to review':'',counts.new?counts.new+' new':'',counts.skip?counts.skip+' skipped':''].filter(Boolean).join(' · ');};
@@ -1467,7 +1829,7 @@ function setupRecipeImport(){
             fields.additionalAlternativeChoices=[...row.querySelectorAll('.import-extra-alternative')].flatMap(extra=>{const choice=extra.querySelector('.import-extra-choice').value;return choice==='new'?[{type:'new',name:extra.querySelector('.import-extra-new').value}]:choice.startsWith('item:')?[{type:'existing',id:choice.slice(5)}]:[];});
             return {...fields,...(val==='new'?{type:'new',name:row.querySelector('.import-new-name').value}:val.startsWith('item:')?{type:'existing',id:val.slice(5)}:{type:val==='skip'?'skip':'unlinked'})};
         });
-        try{importDraft.instructionPlan=readInstructionReview(field('import-step-review'),importDraft.instructions);}catch(e){field('import-message').textContent=e.message;return;}
+        try{importDraft.equipmentRequirements=readEquipmentEditor(field('import-equipment-review'));importDraft.instructionPlan=readInstructionReview(field('import-step-review'),importDraft.instructions);}catch(e){field('import-message').textContent=e.message;return;}
         const count=choices.filter(x=>x.type==='new'||x.alternativeChoice?.type==='new'||x.additionalAlternativeChoices?.some(choice=>choice.type==='new')).length;
         const partialAlternatives=importDraft.rows.some((line,i)=>{
             const choice=choices[i];
@@ -1475,7 +1837,7 @@ function setupRecipeImport(){
             const linked=(choice.type==='new'||choice.type==='existing'?1:0)+Number(!!choice.alternativeChoice)+(choice.additionalAlternativeChoices?.length||0);
             return linked<line.alternatives.length;
         });
-        if(!confirm('Save this recipe'+(count?' and create the selected inventory items as Not checked':'')+'? No shopping entries or stock amounts will change.'+(partialAlternatives?' Some alternatives are still unlinked. Their original wording stays in the recipe; Cooking Mode can select linked items only.':'')))return;
+        if(!confirm('Save this recipe'+(count?' and create the selected inventory items as Not checked':'')+'? Review the equipment suggestions before saving. No shopping entries or stock amounts will change.'+(partialAlternatives?' Some alternatives are still unlinked. Their original wording stays in the recipe; Cooking Mode can select linked items only.':'')))return;
         importSaving=true;const controls=[...review.elements].filter(el=>!el.disabled);controls.forEach(el=>el.disabled=true);
         field('import-message').textContent='Saving…';
         let result;
