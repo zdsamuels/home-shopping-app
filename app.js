@@ -109,6 +109,107 @@ function sortItems(items) {
 }
 
 
+// One shared category vocabulary. Existing names are discovered, not migrated.
+const DEFAULT_ITEM_CATEGORIES = [
+    "Baby Supplies", "Baking", "Beans & Lentils", "Beverages", "Bread",
+    "Breakfast Foods", "Canned Goods", "Cereal", "Cheese", "Cleaning Supplies",
+    "Coffee & Tea", "Condiments", "Cooking Oils & Vinegars", "Dairy", "Deli",
+    "Dental Care", "Eggs", "Equipment", "Fish", "Frozen Foods", "Fruit",
+    "Grains & Rice", "Hair Care", "Health & First Aid", "Homegrown",
+    "Household Supplies", "Kitchen Supplies", "Laundry Supplies", "Meat",
+    "Nuts & Seeds", "Office Supplies", "Paper Products", "Pasta", "Personal Care",
+    "Pet Supplies", "Prepared Meals", "Seafood", "Seasonings & Spices",
+    "Snacks", "Soups & Broths", "Spreads", "Sweets & Desserts", "Tools",
+    "Vegetables", "Other"
+];
+const UNCATEGORIZED = "Uncategorized";
+let savedItemCategories = [];
+function cleanCategoryName(value){
+    return typeof value==="string"?value.trim().replace(/\s+/g," "):"";
+}
+function categoryKey(value){
+    return (cleanCategoryName(value)||UNCATEGORIZED).normalize("NFKC").toLocaleLowerCase();
+}
+function categoryLabel(item){
+    const name=cleanCategoryName(item?.category)||UNCATEGORIZED;
+    return DEFAULT_ITEM_CATEGORIES.find(d=>categoryKey(d)===categoryKey(name))||savedItemCategories.find(d=>categoryKey(d)===categoryKey(name))||name;
+}
+function categoryChoiceValue(name){return "category:"+categoryKey(name);}
+function categoryDirectory(items=appItems,saved=savedItemCategories,includeDefaults=true){
+    const names=new Map();
+    const insert=name=>{
+        const label=cleanCategoryName(name)||UNCATEGORIZED,k=categoryKey(label);
+        if(!names.has(k))names.set(k,label);
+    };
+    if(includeDefaults)DEFAULT_ITEM_CATEGORIES.forEach(insert);
+    if(includeDefaults&&Array.isArray(saved))saved.filter(v=>typeof v==="string"&&v.trim()).forEach(insert);
+    items.forEach(item=>insert(categoryLabel(item)));
+    return [...names.values()].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"})||a.localeCompare(b));
+}
+function sortItemsByCategory(items){
+    return [...items].sort((a,b)=>categoryKey(a.category).localeCompare(categoryKey(b.category))||a.name.localeCompare(b.name));
+}
+function renderCategoryFilter(id){
+    const select=document.getElementById(id);
+    if(!select)return "all";
+    const previous=select.value;
+    const labels=categoryDirectory(appItems,[],false);
+    select.innerHTML='<option value="all">All categories</option>'+labels.map(name=>'<option value="'+escapeHTML(categoryChoiceValue(name))+'">'+escapeHTML(name)+'</option>').join("");
+    select.value=labels.some(name=>categoryChoiceValue(name)===previous)?previous:"all";
+    return select.value;
+}
+function matchesCategory(item,filter){
+    return !filter||filter==="all"||filter===categoryChoiceValue(item?.category);
+}
+function categoryGroupHeading(item,index,items,enabled){
+    if(!enabled||index>0&&categoryKey(items[index-1].category)===categoryKey(item.category))return "";
+    return '<h3 class="category-group-heading">'+escapeHTML(categoryLabel(item))+'</h3>';
+}
+function populateCategoryPicker(prefix,reset=false){
+    const picker=document.getElementById(prefix+"-category-picker");
+    const input=document.getElementById(prefix+"-item-category");
+    const custom=document.getElementById(prefix+"-category-custom");
+    if(!picker||!input||!custom)return;
+    const pending=!reset&&picker.value==="__new__";
+    const labels=categoryDirectory();
+    const current=cleanCategoryName(input.value);
+    const recognized=labels.some(n=>categoryKey(n)===categoryKey(current));
+    if(current&&!recognized&&!pending)labels.push(current);
+    labels.sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));
+    picker.innerHTML='<option value="">'+(prefix==="add"?"Uncategorized / keep existing":"Uncategorized")+'</option>'+labels.filter(n=>categoryKey(n)!==categoryKey(UNCATEGORIZED)).map(name=>'<option value="'+escapeHTML(categoryChoiceValue(name))+'">'+escapeHTML(name)+'</option>').join("")+'<option value="__new__">+ Create a category</option>';
+    picker.value=pending?"__new__":current&&categoryKey(current)!==categoryKey(UNCATEGORIZED)?categoryChoiceValue(current):"";
+    custom.hidden=!pending;input.required=pending;
+}
+function chooseItemCategory(prefix){
+    const picker=document.getElementById(prefix+"-category-picker"),input=document.getElementById(prefix+"-item-category"),custom=document.getElementById(prefix+"-category-custom");
+    const creating=picker.value==="__new__";
+    custom.hidden=!creating;input.required=creating;
+    input.value=creating?"":categoryDirectory().find(name=>categoryChoiceValue(name)===picker.value)||"";
+    if(creating)input.focus();
+}
+function categoryFormValue(prefix){
+    const input=document.getElementById(prefix+"-item-category"),picker=document.getElementById(prefix+"-category-picker");
+    const value=cleanCategoryName(input.value);
+    if(picker?.value==="__new__"){
+        if(!value||value.length>80)throw Error("Enter a category name (1–80 characters).");
+        return categoryDirectory().find(name=>categoryKey(name)===categoryKey(value))||value;
+    }
+    // Retain the exact saved spelling if an existing category wasn't changed.
+    return input.value.trim();
+}
+function customCategoryToRemember(value){
+    const name=cleanCategoryName(value);
+    if(!name||categoryKey(name)===categoryKey(UNCATEGORIZED)||DEFAULT_ITEM_CATEGORIES.some(d=>categoryKey(d)===categoryKey(name)))return "";
+    return name;
+}
+function setupCategoryControls(){
+    for(const prefix of ["add","edit"])document.getElementById(prefix+"-category-picker")?.addEventListener("change",()=>chooseItemCategory(prefix));
+    document.getElementById("inventory-category-filter")?.addEventListener("change",renderInventory);
+    document.getElementById("items-category-filter")?.addEventListener("change",renderItems);
+    document.getElementById("items-sort")?.addEventListener("change",renderItems);
+    document.getElementById("shopping-sort")?.addEventListener("change",renderShoppingList);
+}
+
 // ========================================
 // LOAD APPLICATION DATA
 // ========================================
@@ -136,6 +237,8 @@ async function refreshData() {
     appStore = await getRecord("stores", storeId);
     appBagCapacity = bagCapacity(await getSetting("shoppingBagCapacity"));
     appBagBuffer = bagBuffer(await getSetting("shoppingBagBuffer"));
+    const categories=await getSetting("itemCategories");
+    savedItemCategories=Array.isArray(categories)?categories.filter(value=>typeof value==="string"):[];
 
 }
 
@@ -210,6 +313,8 @@ async function refreshApp() {
     renderItems();
     renderRecipes();
     renderAisleChoices();
+    populateCategoryPicker("add");
+    populateCategoryPicker("edit");
 
 }
 
@@ -791,6 +896,7 @@ const locations = [...new Set([
             : "all";
 
     const selectedLocation = locationFilter.value;
+    const selectedCategory = renderCategoryFilter("inventory-category-filter");
 
     const items = sortItems(appItems).filter(item => {
 
@@ -820,10 +926,12 @@ const locations = [...new Set([
 
         return matchesSearch
             && matchesLocation
-            && matchesStatus;
+            && matchesStatus
+            && matchesCategory(item,selectedCategory);
 
     });
 
+    if (sortMethod === "category") items.splice(0,items.length,...sortItemsByCategory(items));
     if (sortMethod === "location") {
 
         items.sort((a, b) =>
@@ -889,7 +997,8 @@ const items = getFilteredInventoryItems();
 
     }
 
-    container.innerHTML = items.map(item => {
+    const categorySort=document.getElementById("inventory-sort").value==="category";
+    container.innerHTML = items.map((item,index) => {
 
         const inventory = inventoryFor(item.id);
 
@@ -901,6 +1010,7 @@ const items = getFilteredInventoryItems();
         );
 
         return `
+            ${categoryGroupHeading(item,index,items,categorySort)}
             <div class="item-row">
 
                 <div class="item-details">
@@ -910,8 +1020,7 @@ const items = getFilteredInventoryItems();
                     ${freshnessBadge(item,inventory)}
 
                     <div class="item-meta">
-                        ${escapeHTML(item.storage)}
-                        · ${escapeHTML(aisleFor(item))}
+                        ${[!categorySort?categoryLabel(item):"",item.storage,aisleFor(item)].filter(Boolean).map(escapeHTML).join(" · ")}
                     </div>
 
                 </div>
@@ -1311,6 +1420,8 @@ function renderShoppingList() {
     }
 
     const groups = Object.create(null);
+    const grouping=document.getElementById("shopping-sort")?.value==="category";
+    const groupLabels=new Map();
 
     appShoppingList.forEach(entry => {
 
@@ -1318,9 +1429,10 @@ function renderShoppingList() {
 
         if (!item) return;
 
-        const aisle =
+        const aisle = grouping?categoryKey(item.category):
             item.storeLocations?.[appStore?.id]?.[0]
             || "Unassigned";
+        if(grouping&&!groupLabels.has(aisle))groupLabels.set(aisle,categoryLabel(item));
 
         if (!groups[aisle]) {
             groups[aisle] = [];
@@ -1332,7 +1444,7 @@ function renderShoppingList() {
 
     const aisles = Object.keys(groups).sort(
         (a, b) =>
-            aisleSortValue(a) - aisleSortValue(b) ||
+            (grouping?0:aisleSortValue(a) - aisleSortValue(b)) ||
             a.localeCompare(b, undefined, {
                 numeric: true
             })
@@ -1355,7 +1467,7 @@ function renderShoppingList() {
             <section class="aisle-group">
 
                 <h3 class="aisle-heading">
-                    ${escapeHTML(shoppingAisleHeading(aisle))}
+                    ${escapeHTML(grouping?groupLabels.get(aisle):shoppingAisleHeading(aisle))}
                 </h3>
         `;
 
@@ -1595,7 +1707,10 @@ function renderItems() {
         document.getElementById("item-search")
             .value.trim().toLowerCase();
 
-    const items = sortItems(appItems).filter(item =>
+    const selectedCategory=renderCategoryFilter("items-category-filter");
+    const categorySort=document.getElementById("items-sort")?.value==="category";
+    let items = sortItems(appItems).filter(item =>
+        matchesCategory(item,selectedCategory) &&
 
         [
             item.name,
@@ -1606,7 +1721,9 @@ function renderItems() {
 
     );
 
-    container.innerHTML = items.map(item => `
+    if(categorySort)items=sortItemsByCategory(items);
+    container.innerHTML = items.map((item,index) => `
+        ${categoryGroupHeading(item,index,items,categorySort)}
 
         <div class="item-row">
 
@@ -1615,7 +1732,7 @@ function renderItems() {
                 <button type="button" class="item-name item-detail-link" data-action="edit-item" data-id="${escapeHTML(item.id)}">${escapeHTML(item.name)}</button>
 
                 <div class="item-meta">
-                    Store: ${escapeHTML(aisleFor(item))}
+                    ${!categorySort?escapeHTML(categoryLabel(item))+" · ":""}Store: ${escapeHTML(aisleFor(item))}
                 </div>
 
                 <div class="item-meta">
@@ -2204,6 +2321,7 @@ async function editItem(itemId, freshnessOnly=false) {
 
     document.getElementById("edit-item-category")
         .value = item.category || "";
+    populateCategoryPicker("edit",true);
     if(typeof barcodeEditorValue==="function"){
         document.getElementById("edit-barcodes").value=barcodeEditorValue(item);
         document.getElementById("edit-barcode-panel").open=false;
@@ -2276,9 +2394,9 @@ async function handleEditItem(event) {
         document.getElementById("edit-item-name")
             .value.trim();
 
-    const category =
-        document.getElementById("edit-item-category")
-            .value.trim() || "Uncategorized";
+    let category;
+    try{category=categoryFormValue("edit")||UNCATEGORIZED;}
+    catch(e){alert(e.message);return;}
 
     const newStorage =
         document.getElementById("edit-new-storage")
@@ -2384,7 +2502,7 @@ async function handleEditItem(event) {
         shoppingBagSize: BAG_SIZES.includes(document.getElementById("edit-bag-size").value)?document.getElementById("edit-bag-size").value:"auto",
         storeLocations: storeLocations
 
-    });
+    },{rememberCategory:customCategoryToRemember(category)});
 
     // SAVE INVENTORY STATUS
 
@@ -2432,9 +2550,9 @@ async function handleQuickAdd(event) {
         document.getElementById("item-name")
             .value.trim();
 
-    const category =
-        document.getElementById("add-item-category")
-            .value.trim();
+    let category;
+    try{category=categoryFormValue("add");}
+    catch(e){alert(e.message);return;}
 
     const newStorage =
         document.getElementById("add-new-storage")
@@ -2526,7 +2644,7 @@ async function handleQuickAdd(event) {
                     : []
             }
 
-        });
+        },{rememberCategory:customCategoryToRemember(category)});
 
         await saveRecord("inventory", {
 
@@ -2560,7 +2678,7 @@ async function handleQuickAdd(event) {
             storage: storage || item.storage,
             storeLocations: storeLocations
 
-        });
+        },{rememberCategory:customCategoryToRemember(category||item.category)});
 
     }
 
@@ -2580,6 +2698,7 @@ async function handleQuickAdd(event) {
     }
 
     event.target.reset();
+    populateCategoryPicker("add",true);
     syncFreshnessAddDestination();updateFreshnessGuide("add");
     document.getElementById("quick-cooking-methods").replaceChildren();
     event.target.querySelectorAll("details").forEach(d=>d.open=false);
@@ -2655,6 +2774,7 @@ case "view-storage": {
 
     document.getElementById("inventory-status-filter")
         .value = "all";
+    document.getElementById("inventory-category-filter").value = "all";
 
     document.getElementById("inventory-sort")
         .value = "name";
@@ -2960,6 +3080,7 @@ async function initializeApp() {
         setupActions();
         setupAisleDirectory();
         setupShoppingTrip();
+        setupCategoryControls();
 
         updateConnectionStatus();
 
@@ -3004,6 +3125,7 @@ document.getElementById("clear-inventory-filters")
 
         document.getElementById("inventory-status-filter")
             .value = "all";
+        document.getElementById("inventory-category-filter").value = "all";
 
         document.getElementById("inventory-sort")
             .value = "name";

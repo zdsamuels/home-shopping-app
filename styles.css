@@ -1289,3 +1289,11 @@ body.barcode-live{overflow:hidden}
 .barcode-product .barcode-attribution a{color:inherit;text-decoration:underline}
 .barcode-match-row{margin:.5rem 0 .8rem}
 .barcode-match-row p{margin:.25rem 0}
+
+/* Category browsing and reusable picker. */
+.category-group-heading{font-size:1rem;color:var(--primary);margin:1rem 0 .3rem;padding:.25rem 0;border-bottom:1px solid var(--border)}
+.category-directory-filters{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:.75rem 0}
+.category-directory-filters>div{min-width:0}
+.category-directory-filters select{width:100%;margin-bottom:.2rem}
+#add-category-custom,#edit-category-custom{margin-bottom:.4rem}
+@media(max-width:360px){.category-directory-filters{grid-template-columns:1fr}}

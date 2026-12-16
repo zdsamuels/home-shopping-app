@@ -196,6 +196,12 @@
                 </details>
             </div>
 
+            <label for="shopping-sort">Group shopping list by</label>
+            <select id="shopping-sort">
+                <option value="aisle">Store aisle</option>
+                <option value="category">Category</option>
+            </select>
+
             <div id="shopping-list">
 
                 <p>Your shopping list is empty.</p>
@@ -290,6 +296,9 @@
 
 <div class="inventory-filters">
 
+    <label for="inventory-category-filter">Category</label>
+    <select id="inventory-category-filter"><option value="all">All categories</option></select>
+
     <label for="inventory-location-filter">
         Storage location
     </label>
@@ -316,6 +325,7 @@
 
     <select id="inventory-sort">
         <option value="name">Alphabetical</option>
+        <option value="category">Category</option>
         <option value="location">Storage location</option>
         <option value="status">Restocking priority</option>
         <option value="freshness">Freshness priority</option>
@@ -396,6 +406,10 @@
                    id="item-search"
                    placeholder="Search items...">
 
+            <div class="category-directory-filters">
+                <div><label for="items-category-filter">Category</label><select id="items-category-filter"><option value="all">All categories</option></select></div>
+                <div><label for="items-sort">Sort by</label><select id="items-sort"><option value="name">Alphabetical</option><option value="category">Category</option></select></div>
+            </div>
             <div id="item-list"></div>
 
         </section>
@@ -495,12 +509,12 @@
     <textarea id="edit-barcodes" rows="2" maxlength="1600" placeholder="Enter the complete digits"></textarea>
     <p class="muted">Multiple package barcodes can point to this item. For UPC-E, use Scan barcode and choose UPC-E.</p>
 </details>
-<label for="edit-item-category">
-            Category
-        </label>
-
-        <input type="text"
-               id="edit-item-category">
+<label for="edit-category-picker">Category</label>
+        <select id="edit-category-picker"><option value="">Uncategorized</option></select>
+        <div id="edit-category-custom" hidden>
+            <label for="edit-item-category">New category name</label>
+            <input type="text" id="edit-item-category" maxlength="80" placeholder="e.g. Cereal">
+        </div>
 
         <label for="edit-item-storage">
             Home storage location
@@ -630,13 +644,12 @@
     <textarea id="add-barcodes" rows="2" maxlength="1600" placeholder="Enter the complete digits"></textarea>
     <p class="muted">Multiple package barcodes can point to this item. For UPC-E, use Scan barcode and choose UPC-E.</p>
 </details>
-<label for="add-item-category">
-    Category (optional)
-</label>
-
-<input type="text"
-       id="add-item-category"
-       placeholder="e.g. Household Supplies">
+<label for="add-category-picker">Category (optional)</label>
+<select id="add-category-picker"><option value="">Uncategorized</option></select>
+<div id="add-category-custom" hidden>
+    <label for="add-item-category">New category name</label>
+    <input type="text" id="add-item-category" maxlength="80" placeholder="e.g. Cereal">
+</div>
 
 <label for="add-item-storage">
     Home storage location
@@ -994,7 +1007,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.5</p>
+<p>Home Shopping — Version 0.6.6</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

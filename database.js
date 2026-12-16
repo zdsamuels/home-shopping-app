@@ -178,15 +178,32 @@ function zeroStockPatch(item, existing, stamp) {
     return {...existing, id:existing?.id || item.id, itemId:item.id,
         status:"out", lastChecked:stamp, updatedAt:stamp};
 }
-function saveRecord(storeName, record) {
+function saveRecord(storeName, record, options={}) {
     return new Promise((resolve, reject) => {
         const stamp = new Date().toISOString();
         const updatedRecord = {...record, id:record.id || createId(), updatedAt:stamp};
         const zeroItem=storeName==="items" && hasZeroTotal(updatedRecord);
         const inventoryWrite=storeName==="inventory";
-        const transaction=db.transaction(zeroItem||inventoryWrite?["items","inventory"]:storeName,"readwrite");
+        const remembered=storeName==="items"&&typeof options.rememberCategory==="string"?options.rememberCategory.trim().replace(/\s+/g," "):"";
+        const scope=zeroItem||inventoryWrite?["items","inventory"]:[storeName];
+        if(remembered)scope.push("settings");
+        const transaction=db.transaction(remembered||scope.length>1?scope:storeName,"readwrite");
         const store=transaction.objectStore(storeName);
         let failure;
+        // Save the custom directory entry in the same transaction as the item.
+        // It remains available even if that item is later removed or reclassified.
+        if(remembered){
+            const settings=transaction.objectStore("settings");
+            const req=settings.get("itemCategories");
+            req.onsuccess=()=>{
+                const previous=req.result;
+                const names=Array.isArray(previous?.value)?previous.value.filter(v=>typeof v==="string"):[];
+                const key=v=>v.trim().replace(/\s+/g," ").normalize("NFKC").toLocaleLowerCase();
+                if(!names.some(name=>key(name)===key(remembered))){
+                    settings.put({...previous,id:"itemCategories",value:[...names,remembered],updatedAt:stamp});
+                }
+            };
+        }
         // Save a zero total and its Out status in the same transaction.
         // A later status edit must also respect the current quantity.
         function putItem(){
