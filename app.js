@@ -250,6 +250,68 @@ function setupCategoryManager(){
     merge.addEventListener("click",()=>apply("merge"));
     remove.addEventListener("click",()=>apply("delete"));
 }
+// Measurement manager: all item and shopping displays reference the same
+// directory. Shopping entries store their own numeric purchase quantity.
+function unitManagerRows(){
+    const rows=activeQuantityUnits;
+    return rows.map(row=>({...row,key:unitKey(row.singular),count:appItems.filter(item=>findQuantityUnit(rows,item.quantityTracking?.unit)===row).length}));
+}
+function renderUnitManager(selected=""){
+    const get=id=>document.getElementById(id),rows=unitManagerRows(),select=get("unit-manager-existing");
+    select.replaceChildren(new Option("Choose a measurement…",""));
+    for(const row of rows)select.add(new Option(unitTitle(row.singular)+" / "+unitTitle(row.plural)+" ("+row.count+")","unit:"+row.key));
+    select.value=rows.some(row=>"unit:"+row.key===selected)?selected:"";
+    get("unit-manager-summary").textContent=rows.length+" measurements";
+    get("unit-manager-restore").disabled=!defaultQuantityUnits().some(r=>!findQuantityUnit(rows,r.singular)&&!findQuantityUnit(rows,r.plural));
+    selectUnitForManager();
+}
+function selectUnitForManager(){
+    const get=id=>document.getElementById(id),rows=unitManagerRows(),row=rows.find(r=>"unit:"+r.key===get("unit-manager-existing").value);
+    get("unit-manager-edit").hidden=!row;
+    get("unit-manager-singular").value=row?.singular?unitTitle(row.singular):"";
+    get("unit-manager-plural").value=row?.plural?unitTitle(row.plural):"";
+    get("unit-manager-count").textContent=row?categoryManagerCount(row.count)+" assigned":"";
+    const target=get("unit-manager-target");
+    target.replaceChildren(new Option("No replacement / clear unit",""));
+    if(row)for(const other of rows.filter(r=>r.key!==row.key))target.add(new Option(unitTitle(other.singular),"unit:"+other.key));
+    get("unit-manager-merge").disabled=true;
+}
+function setupUnitManager(){
+    const get=id=>document.getElementById(id),existing=get("unit-manager-existing"),target=get("unit-manager-target"),status=get("unit-manager-status");
+    let busy=false;
+    existing.addEventListener("change",()=>{selectUnitForManager();status.textContent="";});
+    target.addEventListener("change",()=>{get("unit-manager-merge").disabled=busy||!target.value;});
+    async function apply(kind){
+        if(busy)return;
+        const rows=unitManagerRows(),row=rows.find(r=>"unit:"+r.key===existing.value),dest=rows.find(r=>"unit:"+r.key===target.value);
+        const operation={kind,source:["add","restore"].includes(kind)?undefined:row?.key,expectedCount:["add","restore"].includes(kind)?undefined:row?.count,target:dest?.key,
+            singular:get(kind==="add"?"unit-manager-new-singular":"unit-manager-singular").value,plural:get(kind==="add"?"unit-manager-new-plural":"unit-manager-plural").value};
+        status.textContent="";status.className="muted";
+        try{unitManagementPlan(appItems,{value:activeQuantityUnits},operation);}
+        catch(e){status.textContent=e.message;status.className="danger-text";return;}
+        if(kind==="merge"&&!confirm("Merge "+unitTitle(row.singular)+" into "+unitTitle(dest.singular)+"? "+categoryManagerCount(row.count)+" will use the destination; counts stay unchanged."))return;
+        if(kind==="delete"&&!confirm("Delete "+unitTitle(row.singular)+"? "+categoryManagerCount(row.count)+(dest?" will use "+unitTitle(dest.singular):" will have no measurement unit")+". Counts and items stay unchanged."))return;
+        busy=true;
+        const controls=[...get("units-screen").querySelectorAll("input,select,button")],disabled=controls.map(el=>el.disabled);
+        controls.forEach(el=>el.disabled=true);
+        let result;
+        try{
+            result=await mutateQuantityUnits(operation);
+            await refreshApp();
+            if(kind==="add"){get("unit-manager-new-singular").value="";get("unit-manager-new-plural").value="";}
+            status.textContent=kind==="restore"?"Missing default units restored.":kind==="delete"?"Unit deleted; counts preserved.":kind==="merge"?"Units merged; counts preserved.":kind==="rename"?"Measurement updated.":"Measurement added.";
+        }catch(e){console.error(e);status.textContent=result?"Saved. Reopen the app to refresh.":e.message||"Unable to save measurement.";status.className="danger-text";if(!result)try{await refreshApp();}catch(err){console.error(err);}}
+        finally{
+            busy=false; controls.forEach((el,i)=>el.disabled=disabled[i]);
+            renderUnitManager(result?(result.destination?"unit:"+unitKey(result.destination.singular):""):existing.value);
+        }
+    }
+    get("unit-manager-add-form").addEventListener("submit",e=>{e.preventDefault();apply("add");});
+    get("unit-manager-rename-form").addEventListener("submit",e=>{e.preventDefault();apply("rename");});
+    get("unit-manager-merge").addEventListener("click",()=>apply("merge"));
+    get("unit-manager-delete").addEventListener("click",()=>apply("delete"));
+    get("unit-manager-restore").addEventListener("click",()=>apply("restore"));
+}
 function sortItemsByCategory(items){
     return [...items].sort((a,b)=>categoryKey(a.category).localeCompare(categoryKey(b.category))||a.name.localeCompare(b.name));
 }
@@ -348,6 +410,7 @@ async function refreshData() {
     const categories=categoryRecord?.value;
     savedItemCategories=Array.isArray(categories)?categories.filter(value=>typeof value==="string"):[];
     managedItemCategories=categoryRecord?.managed===true&&Array.isArray(categories);
+    setActiveQuantityUnits(appItems,await getRecord("settings",QUANTITY_UNIT_DIRECTORY));
 
 }
 
@@ -357,6 +420,7 @@ async function refreshData() {
 async function refreshApp() {
 
     await migrateQuantityUnits();
+    await migrateQuantityUnitDirectory();
     await refreshData();
 
     await getStorageLocationNames();
@@ -447,6 +511,8 @@ function showScreen(name) {
     document.body.classList.toggle("recipe-share-view",name==="recipe-share");
     if (name === "aisles") renderAisleManager();
     if (name === "categories") {renderCategoryManager();document.getElementById("category-manager-status").textContent="";}
+    if (name === "units") {renderUnitManager();document.getElementById("unit-manager-status").textContent="";}
+    if (name === "add") refreshQuickUnitPicker();
     if (name === "home") renderHome();
     else if (name === "inventory") renderInventory();
     else if (name === "recipes") renderRecipes();
@@ -1374,6 +1440,14 @@ function shoppingQuantity(entry){
     const n=Number(entry?.quantity);
     return Number.isFinite(n)&&n>0?n:1;
 }
+function shoppingQuantityLabel(entry,item){
+    return quantityLabel(shoppingQuantity(entry),item?.quantityTracking?.unit);
+}
+function shoppingNoteText(value){
+    // Invisible-only input is empty; preserve meaningful interior spaces and line breaks.
+    const text=typeof value==="string"?value.trim():"";
+    return text.replace(/[\s\u200B\u200C\u200D\u2060\uFEFF]/g,"")?text:"";
+}
 function validShoppingQuantity(value){
     const n=Number(value);
     return String(value).trim()!==""&&Number.isFinite(n)&&n>0&&n<=10000?n:null;
@@ -1454,10 +1528,10 @@ async function changeShoppingQuantity(id,delta=0){
     });
 }
 function shoppingQuantityControl(entry,item){
-    const quantity=shoppingQuantity(entry),id=escapeHTML(entry.id),name=escapeHTML(item.name);
+    const quantity=shoppingQuantity(entry),id=escapeHTML(entry.id),name=escapeHTML(item.name),label=shoppingQuantityLabel(entry,item);
     return '<div class="shop-quantity-stepper" data-shop-quantity-id="'+id+'" role="group" aria-label="Purchase quantity for '+name+'">'+
         '<button type="button" class="secondary-button shop-quantity-arrow" data-action="shopping-quantity" data-id="'+id+'" data-delta="-1" aria-label="Decrease purchase quantity for '+name+'" '+(quantity<=1?'disabled':'')+'>▾</button>'+
-        '<button type="button" class="secondary-button shop-quantity-value" data-action="shopping-quantity" data-id="'+id+'" data-delta="0" aria-label="Purchase quantity for '+name+': '+escapeHTML(quantity)+'. Enter an exact amount." title="Enter an exact quantity">'+escapeHTML(quantity)+'</button>'+
+        '<button type="button" class="secondary-button shop-quantity-value" data-action="shopping-quantity" data-id="'+id+'" data-delta="0" aria-label="Purchase quantity for '+name+': '+escapeHTML(label)+'. Enter an exact amount." title="Enter an exact quantity">'+escapeHTML(label)+'</button>'+
         '<button type="button" class="secondary-button shop-quantity-arrow" data-action="shopping-quantity" data-id="'+id+'" data-delta="1" aria-label="Increase purchase quantity for '+name+'" '+(quantity>=10000?'disabled':'')+'>▴</button></div>';
 }
 function updateShoppingQuantityDisplay(entry){
@@ -1469,14 +1543,65 @@ function updateShoppingQuantityDisplay(entry){
     const stepper=[...document.querySelectorAll("[data-shop-quantity-id]")].find(node=>node.dataset.shopQuantityId===entry.id);
     if(stepper){
         const value=stepper.querySelector(".shop-quantity-value");
-        value.textContent=String(quantity);
-        value.setAttribute("aria-label","Purchase quantity for "+(item?.name||"item")+": "+quantity+". Enter an exact amount.");
+        value.textContent=shoppingQuantityLabel(entry,item);
+        value.setAttribute("aria-label","Purchase quantity for "+(item?.name||"item")+": "+shoppingQuantityLabel(entry,item)+". Enter an exact amount.");
         stepper.querySelector('[data-delta="-1"]').disabled=quantity<=1;
         stepper.querySelector('[data-delta="1"]').disabled=quantity>=10000;
     }
     renderBagEstimate();
 }
 
+function shoppingNoteButton(entry,item){
+    const hasNote=!!shoppingNoteText(entry.note);
+    const label=(hasNote?"Edit shopping note for ":"Add shopping note for ")+item.name;
+    return '<button type="button" class="secondary-button shopping-note-button'+(hasNote?' has-note':'')+'" data-action="shopping-note" data-id="'+escapeHTML(entry.id)+'" aria-label="'+escapeHTML(label)+'" aria-haspopup="dialog" title="'+escapeHTML(label)+'"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v3M7 8h5M7 12h3M7 16h2M15 21l-4 1 1-4 7-7a2.1 2.1 0 0 1 3 3zM17.5 12.5l3 3"/></svg></button>';
+}
+function changeShoppingNote(id,value,expected){
+    const note=shoppingNoteText(value);
+    if(note.length>240)return Promise.reject(Error("Keep shopping notes to 240 characters."));
+    return mutateShoppingEntry(id,current=>{
+        if(expected!==undefined&&shoppingNoteText(current.note)!==expected)throw Error("This note changed. Cancel and reopen it before editing.");
+        // An imported whitespace-only note also gets cleared on explicit save.
+        return (current.note||"")===note?null:{note};
+    });
+}
+let shoppingNoteDraft=null,shoppingNoteSaving=false;
+async function openShoppingNote(id){
+    if(shoppingNoteSaving)return;
+    const entry=await getRecord("shoppingList",id);
+    if(!entry)return;
+    const item=itemFor(entry.itemId),get=id=>document.getElementById(id),dialog=get("shopping-note-dialog");
+    if(dialog.open)return;
+    const note=shoppingNoteText(entry.note);
+    shoppingNoteDraft={id,original:note};
+    get("shopping-note-title").textContent=item?.name||"Shopping note";
+    get("shopping-note-text").value=note;
+    get("shopping-note-status").textContent="";
+    get("shopping-note-remove").disabled=!note;
+    dialog.showModal();
+}
+function setupShoppingNotes(){
+    const get=id=>document.getElementById(id),dialog=get("shopping-note-dialog"),input=get("shopping-note-text"),status=get("shopping-note-status"),save=get("shopping-note-save"),remove=get("shopping-note-remove"),cancel=get("shopping-note-cancel");
+    input.addEventListener("input",()=>{remove.disabled=!shoppingNoteText(input.value)&&!shoppingNoteDraft?.original;});
+    cancel.addEventListener("click",()=>{if(!shoppingNoteSaving)dialog.close();});
+    dialog.addEventListener("cancel",e=>{if(shoppingNoteSaving)e.preventDefault();});
+    dialog.addEventListener("close",()=>{if(dialog.open)return;shoppingNoteDraft=null;input.value="";status.textContent="";});
+    async function commit(value){
+        if(shoppingNoteSaving||!shoppingNoteDraft)return;
+        shoppingNoteSaving=true;save.disabled=remove.disabled=cancel.disabled=input.disabled=true;
+        status.textContent="";
+        try{
+            const result=await changeShoppingNote(shoppingNoteDraft.id,value,shoppingNoteDraft.original);
+            if(!result)throw Error("That item is no longer on the shopping list.");
+            const index=appShoppingList.findIndex(e=>e.id===result.id);
+            if(index>=0)appShoppingList[index]=result;
+            dialog.close();renderShoppingList();
+        }catch(e){status.textContent=e.message||"Unable to save note.";console.error(e);}
+        finally{shoppingNoteSaving=false;save.disabled=cancel.disabled=input.disabled=false;remove.disabled=!shoppingNoteText(input.value)&&!shoppingNoteDraft?.original;}
+    }
+    get("shopping-note-form").addEventListener("submit",e=>{e.preventDefault();commit(input.value);});
+    remove.addEventListener("click",()=>commit(""));
+}
 function aisleSortValue(aisle) {
 
     const order = appStore?.aisleOrder || [];
@@ -1588,6 +1713,7 @@ function renderShoppingList() {
 
                     </label>
 
+                    ${shoppingNoteButton(entry,item)}
                     <div class="shopping-row-actions">
                     ${shoppingQuantityControl(entry,item)}
                     <button
@@ -1653,8 +1779,8 @@ function openCheckoutReview(){
     document.getElementById("checkout-items").innerHTML=checkoutDraft.rows.map((row,i)=>{
         const inv=inventoryFor(row.itemId);
         const count=row.count;
-        const countLabel=count?((count.kind==="spare"?"Spare / unopened":"Total on hand")+" after shopping ("+(count.unit||"units")+")"):"";
-        const current=count?count.count+" "+(count.unit||"units")+(count.kind==="spare"?" spare":"")+" currently recorded":"";
+        const countLabel=count?((count.kind==="spare"?"Spare / unopened":"Total on hand")+" after shopping ("+unitTitle(quantityUnitDefinition(count.unit||"unit")?.plural||"units")+")"):"";
+        const current=count?quantityLabel(count.count,count.unit||"unit")+(count.kind==="spare"?" spare":"")+" currently recorded":"";
         return '<div class="checkout-row"><strong>'+escapeHTML(row.name)+'</strong>'+
             '<label class="checkout-quantity-label" for="purchase-qty-'+i+'">Purchased quantity<input id="purchase-qty-'+i+'" type="number" min="0.000001" max="10000" step="any" inputmode="decimal" required value="'+escapeHTML(row.planned)+'"></label>'+
             (row.trackInventory?'<details class="compact-section checkout-extra"><summary>Inventory / dates (optional)</summary>'+
@@ -1802,7 +1928,9 @@ function shoppingShareText(rows,selected,store=null){
         const aisles=store?.id&&Array.isArray(item.storeLocations?.[store.id])?item.storeLocations[store.id]:[];
         const locations=[...new Set(aisles.filter(a=>typeof a==="string"&&a.trim()&&aisleKey(a)!=="unassigned").map(a=>a.trim()))];
         const aisleText=locations.map(a=>/^\d+[a-z]?$/i.test(a)?"Aisle "+a:a).join(", ");
-        return "• "+shoppingQuantity(entry)+" × "+item.name+(aisleText?" — "+aisleText:"");
+        const note=shoppingNoteText(entry.note);
+        const amount=cleanUnit(item.quantityTracking?.unit)?shoppingQuantityLabel(entry,item)+" — ":shoppingQuantity(entry)+" × ";
+        return "• "+amount+item.name+(aisleText?" — "+aisleText:"")+(note?"\n  Note: "+note.replace(/\r?\n/g,"\n  "):"");
     })].join("\n");
 }
 function updateShoppingSharePreview(){
@@ -1827,7 +1955,7 @@ function renderShoppingShare(){
     const live=new Set(rows.map(({entry})=>entry.id));
     shoppingShareSelection=new Set([...shoppingShareSelection].filter(id=>live.has(id)));
     const list=document.getElementById("shopping-share-items");
-    list.innerHTML=rows.length?rows.map(({entry,item})=>`<label class="shopping-share-row"><input type="checkbox" data-share-entry="${escapeHTML(entry.id)}" ${shoppingShareSelection.has(entry.id)?"checked":""}><span>${escapeHTML(item.name)} <span class="muted">× ${escapeHTML(shoppingQuantity(entry))}${entry.checked?" · Collected":""}</span></span></label>`).join(""):`<p class="empty-state">No shopping items to share.</p>`;
+    list.innerHTML=rows.length?rows.map(({entry,item})=>`<label class="shopping-share-row"><input type="checkbox" data-share-entry="${escapeHTML(entry.id)}" ${shoppingShareSelection.has(entry.id)?"checked":""}><span>${escapeHTML(item.name)} <span class="muted">· ${escapeHTML(shoppingQuantityLabel(entry,item))}${entry.checked?" · Collected":""}${shoppingNoteText(entry.note)?" · Note":""}</span></span></label>`).join(""):`<p class="empty-state">No shopping items to share.</p>`;
     document.getElementById("shopping-share-send").hidden=typeof navigator.share!=="function";
     updateShoppingSharePreview();
 }
@@ -2677,7 +2805,7 @@ async function handleEditItem(event) {
         shoppingBagSize: BAG_SIZES.includes(document.getElementById("edit-bag-size").value)?document.getElementById("edit-bag-size").value:"auto",
         storeLocations: storeLocations
 
-    },{rememberCategory:customCategoryToRemember(category)});
+    },{rememberCategory:customCategoryToRemember(category),rememberUnit:customUnitToRemember(extras.quantityTracking.unit)});
 
     // SAVE INVENTORY STATUS
 
@@ -2779,7 +2907,7 @@ async function handleQuickAdd(event) {
     if(BAG_SIZES.includes(bagSize)&&bagSize!=="auto")extraPatch.shoppingBagSize=bagSize;
     const unitTouched=document.getElementById("add-unit")?.dataset?.userEdited==="true";
     const kindTouched=document.getElementById("add-count-kind")?.dataset?.userEdited==="true";
-    if(!existing&&!extras.quantityTracking.unit&&!unitTouched)extras.quantityTracking.unit=suggestQuantityUnit({name,category});
+    if(!existing&&!extras.quantityTracking.unit&&!unitTouched)extras.quantityTracking.unit=allowedQuantitySuggestion({name,category});
     const qtyPatch=quickQuantityPatch(extras,existing,unitTouched,kindTouched);
     if(qtyPatch)extraPatch.quantityTracking=qtyPatch;
     const restocked=existing&&qtyPatch?.kind!=="spare"&&qtyPatch?.count>0&&extras.quantityTracking.count!==null&&(hasZeroTotal(existing)||existing.quantityTracking?.count==null&&priorInventory?.status==="out");
@@ -2833,7 +2961,7 @@ async function handleQuickAdd(event) {
                     : []
             }
 
-        },{rememberCategory:customCategoryToRemember(category)});
+        },{rememberCategory:customCategoryToRemember(category),rememberUnit:customUnitToRemember(extraPatch.quantityTracking?.unit)});
 
         await saveRecord("inventory", {
 
@@ -2867,7 +2995,7 @@ async function handleQuickAdd(event) {
             storage: storage || item.storage,
             storeLocations: storeLocations
 
-        },{rememberCategory:customCategoryToRemember(category||item.category)});
+        },{rememberCategory:customCategoryToRemember(category||item.category),rememberUnit:customUnitToRemember(extraPatch.quantityTracking?.unit)});
 
     }
 
@@ -2962,6 +3090,10 @@ function setupActions() {
 
             const action = button.dataset.action;
             const id = button.dataset.id;
+            if(action==="shopping-note"){
+                try{await openShoppingNote(id);}catch(error){console.error(error);alert("Unable to open the shopping note.");}
+                return;
+            }
             if(action==="shopping-quantity"){
                 const delta=Number(button.dataset.delta);
                 try{updateShoppingQuantityDisplay(await changeShoppingQuantity(id,delta));}
@@ -3255,6 +3387,8 @@ async function initializeApp() {
         setupCategoryControls();
         setupQuantityControls();
         setupCategoryManager();
+        setupUnitManager();
+        setupShoppingNotes();
 
         updateConnectionStatus();
 

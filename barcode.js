@@ -271,8 +271,8 @@ async function fetchCatalogProduct(code,signal){
     // At most one new lookup per second; local and cached matches never use the network.
     if(catalogLastRequest&&Date.now()-catalogLastRequest<1000)return {state:"wait"};
     catalogLastRequest=Date.now();
-    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,product_type&product_type=all&lc=en&app_name=HomeShopping&app_version=0.6.10";
-    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.10 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
+    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity,product_type&product_type=all&lc=en&app_name=HomeShopping&app_version=0.6.11";
+    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.11 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
     let response;
     try{
         response=await fetch(url,options);
@@ -402,7 +402,7 @@ function renderResult(){
             for(const item of matches)button("Edit "+item.name,()=>editMatched(item.id));
         }else{
             const item=matches[0],stock=inventoryFor(item.id),q=quantityInfo(item);
-            const detail=document.createElement("p");detail.textContent=[statusLabel(stock?.status),q?String(q.count)+" "+(q.unit||"units")+(q.kind==="spare"?" spare":""):"Quantity not tracked",item.storage||""].filter(Boolean).join(" · ");panel.append(detail);
+            const detail=document.createElement("p");detail.textContent=[statusLabel(stock?.status),q?quantityLabel(q.count,q.unit||"unit")+(q.kind==="spare"?" spare":""):"Quantity not tracked",item.storage||""].filter(Boolean).join(" · ");panel.append(detail);
             button("Open item",()=>editMatched(item.id),true);
             if(item.restock!==false)button(appShoppingList.some(x=>x.itemId===item.id)?"Already on shopping list":"Add to shopping list",async()=>{
                 if(!appShoppingList.some(x=>x.itemId===item.id)){await addToShoppingList(item.id);await refreshApp();}
@@ -448,7 +448,7 @@ function renderCatalogArea(area,button,code){
             for(const {item} of suggestions){
                 const row=document.createElement("div");row.className="barcode-match-row";area.append(row);
                 const q=quantityInfo(item),detail=document.createElement("p");
-                detail.className="muted";detail.textContent=[statusLabel(inventoryFor(item.id)?.status),q?String(q.count)+" "+(q.unit||"units")+(q.kind==="spare"?" spare":""):"Quantity not tracked",item.storage||""].filter(Boolean).join(" · ");row.append(detail);
+                detail.className="muted";detail.textContent=[statusLabel(inventoryFor(item.id)?.status),q?quantityLabel(q.count,q.unit||"unit")+(q.kind==="spare"?" spare":""):"Quantity not tracked",item.storage||""].filter(Boolean).join(" · ");row.append(detail);
                 button("Confirm "+item.name,async()=>{
                     await linkProductBarcode(item.id,code);
                     await refreshApp();

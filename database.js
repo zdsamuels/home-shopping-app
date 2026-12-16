@@ -170,6 +170,150 @@ function getRecord(storeName, id) {
 // Local, conservative package suggestions. These never convert a count or
 // treat the barcode's package weight/volume as the number on hand.
 const QUANTITY_UNITS=["bag","bar","bottle","box","bunch","can","carton","clove","container","cup","gallon","gram","jar","liter","loaf","milliliter","ounce","pack","piece","pint","pound","quart","roll","sheet","slice","stick","tablespoon","teaspoon","tube","tub","unit"];
+// The directory stores the two display forms, but item records retain a
+// simple singular unit string for backward-compatible backup and sync.
+const QUANTITY_UNIT_DIRECTORY="quantityUnits";
+const UNIT_PLURALS={box:"boxes",bunch:"bunches",loaf:"loaves"};
+function cleanUnit(value){return typeof value==="string"?value.trim().replace(/\s+/g," "):"";}
+function unitKey(value){return cleanUnit(value).normalize("NFKC").toLowerCase();}
+function unitTitle(value){return cleanUnit(value).replace(/(^|\s)(\p{L})/gu,(_,space,c)=>space+c.toUpperCase());}
+function defaultQuantityUnits(){return QUANTITY_UNITS.map(singular=>({singular,plural:UNIT_PLURALS[singular]||singular+"s"}));}
+let activeQuantityUnits=defaultQuantityUnits();
+function findQuantityUnit(rows,value){
+    const key=unitKey(value);
+    return key?rows.find(row=>unitKey(row.singular)===key||unitKey(row.plural)===key):undefined;
+}
+function guessCustomUnit(value){
+    const raw=cleanUnit(value),special=[
+        {singular:"leaf",plural:"leaves"},{singular:"half",plural:"halves"},{singular:"glass",plural:"glasses"},
+        {singular:"shelf",plural:"shelves"},{singular:"knife",plural:"knives"},{singular:"loaf",plural:"loaves"},
+        {singular:"lb",plural:"lbs"},...["oz","fl oz","g","kg","ml","l","tsp","tbsp","cm","mm"].map(u=>({singular:u,plural:u}))
+    ],known=findQuantityUnit([...defaultQuantityUnits(),...special],raw);
+    if(known)return {...known};
+    // Legacy multiword units such as "large cartons": use a known last word.
+    const words=raw.split(" "),last=words.pop(),base=findQuantityUnit(defaultQuantityUnits(),last);
+    if(base&&words.length){const prefix=words.join(" ")+" ";return {singular:prefix+base.singular,plural:prefix+base.plural};}
+    // A new custom label is treated as singular unless it has a clear regular
+    // plural ending. The user can set both forms explicitly in Settings.
+    if(/[^aeiou]ies$/i.test(raw))return {singular:raw.slice(0,-3)+"y",plural:raw};
+    if(/(?:ches|shes|xes|zes|sses)$/i.test(raw))return {singular:raw.slice(0,-2),plural:raw};
+    if(/[^sui]s$/i.test(raw)&&!/\b(?:scissors|pants|jeans|glasses|trousers|tongs|shorts|species|series|news|couscous)$/i.test(raw))return {singular:raw.slice(0,-1),plural:raw};
+    if(/\b(?:scissors|pants|jeans|glasses|trousers|tongs|shorts|species|series|news|couscous|fish|sheep|deer)$/i.test(raw))return {singular:raw,plural:raw};
+    const plural=/[^aeiou]y$/i.test(raw)?raw.slice(0,-1)+"ies":/(?:s|x|z|ch|sh)$/i.test(raw)?raw+"es":raw+"s";
+    return {singular:raw,plural};
+}
+function quantityUnitDefinition(value,rows=activeQuantityUnits){
+    return cleanUnit(value)?findQuantityUnit(rows,value)||guessCustomUnit(value):null;
+}
+function quantityLabel(count,value,rows=activeQuantityUnits){
+    const unit=quantityUnitDefinition(value,rows);
+    return String(count)+(unit?" "+unitTitle(Number(count)===1?unit.singular:unit.plural):"");
+}
+function canonicalQuantityUnit(value,rows=activeQuantityUnits){return quantityUnitDefinition(value,rows)?.singular||"";}
+function quantityUnitDirectory(items,record){
+    const rows=[];
+    const insert=row=>{
+        if(!row||!cleanUnit(row.singular)||!cleanUnit(row.plural))return;
+        if(findQuantityUnit(rows,row.singular)||findQuantityUnit(rows,row.plural))return;
+        rows.push({singular:cleanUnit(row.singular),plural:cleanUnit(row.plural)});
+    };
+    (Array.isArray(record?.value)?record.value:defaultQuantityUnits()).forEach(insert);
+    for(const item of items){
+        const raw=cleanUnit(item.quantityTracking?.unit);
+        if(raw&&!findQuantityUnit(rows,raw))insert(guessCustomUnit(raw));
+    }
+    return rows.sort((a,b)=>unitKey(a.singular).localeCompare(unitKey(b.singular),"en"));
+}
+function setActiveQuantityUnits(items,record){activeQuantityUnits=quantityUnitDirectory(items,record);}
+function customUnitToRemember(value){return cleanUnit(value)&&!findQuantityUnit(activeQuantityUnits,value)?value:"";}
+function allowedQuantitySuggestion(item,product=null){
+    const value=suggestQuantityUnit(item,product);
+    return findQuantityUnit(activeQuantityUnits,value)?.singular||"";
+}
+function checkedUnitPair(singular,plural){
+    const pair={singular:cleanUnit(singular),plural:cleanUnit(plural)};
+    if(!pair.singular||!pair.plural||pair.singular.length>80||pair.plural.length>80)throw Error("Enter both singular and plural forms (1–80 characters).");
+    return pair;
+}
+function unitManagementPlan(items,record,operation){
+    const rows=quantityUnitDirectory(items,record),kind=operation.kind;
+    const source=rows.find(r=>unitKey(r.singular)===operation.source);
+    if(!["add","rename","merge","delete","restore"].includes(kind))throw Error("Unknown unit action.");
+    if(!["add","restore"].includes(kind)&&!source)throw Error("This measurement no longer exists. Choose another.");
+    const affected=source?items.filter(item=>findQuantityUnit(rows,item.quantityTracking?.unit)===source):[];
+    if(operation.expectedCount!==undefined&&affected.length!==operation.expectedCount)throw Error("Assigned items changed. Review and try again.");
+    let next=rows.slice(),destination;
+    if(kind==="restore"){
+        for(const r of defaultQuantityUnits())if(!findQuantityUnit(next,r.singular)&&!findQuantityUnit(next,r.plural))next.push(r);
+    }else if(kind==="add"||kind==="rename"){
+        destination=checkedUnitPair(operation.singular,operation.plural);
+        if(rows.some(r=>r!==source&&(findQuantityUnit([r],destination.singular)||findQuantityUnit([r],destination.plural))))throw Error("That unit already exists. Use Merge instead.");
+        if(source)next=next.filter(r=>r!==source);
+        next.push(destination);
+    }else if(kind==="merge"){
+        destination=rows.find(r=>unitKey(r.singular)===operation.target);
+        if(!destination||destination===source)throw Error("Choose a different unit to merge into.");
+        next=next.filter(r=>r!==source);
+    }else{
+        // Deletion leaves counts intact; assigned items can be reassigned or
+        // explicitly left with no unit. Never delete an inventory item.
+        if(operation.target){
+            destination=rows.find(r=>unitKey(r.singular)===operation.target);
+            if(!destination||destination===source)throw Error("Choose a different replacement unit.");
+        }
+        next=next.filter(r=>r!==source);
+    }
+    next.sort((a,b)=>unitKey(a.singular).localeCompare(unitKey(b.singular),"en"));
+    const unit=destination?.singular||"";
+    return {rows:next,items:kind==="restore"||kind==="add"?[]:affected.filter(i=>i.quantityTracking.unit!==unit).map(item=>({...item,quantityTracking:{...item.quantityTracking,unit}})),affected:affected.length,destination,source};
+}
+// One-time upgrade from raw names. Deterministic settings and unchanged
+// timestamps avoid conflicting upgrades of identical cloud snapshots.
+async function migrateQuantityUnitDirectory(){
+    if(Array.isArray(await getSetting(QUANTITY_UNIT_DIRECTORY)))return 0;
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","settings"],"readwrite"),items=tx.objectStore("items"),settings=tx.objectStore("settings");
+        let changed=false,count=0,failure;
+        const key=settings.get(QUANTITY_UNIT_DIRECTORY);
+        key.onsuccess=()=>{
+            if(Array.isArray(key.result?.value))return;
+            const req=items.getAll();
+            req.onsuccess=()=>{
+                try{
+                    const rows=quantityUnitDirectory(req.result,null);
+                    for(const item of req.result){
+                        const raw=item.quantityTracking?.unit,canonical=canonicalQuantityUnit(raw,rows);
+                        if(cleanUnit(raw)&&canonical!==raw){items.put({...item,quantityTracking:{...item.quantityTracking,unit:canonical}});count++;}
+                    }
+                    settings.put({id:QUANTITY_UNIT_DIRECTORY,value:rows});changed=true;
+                }catch(e){failure=e;tx.abort();}
+            };
+        };
+        tx.oncomplete=()=>{if(changed)window.cloudLocalChanged?.();resolve(count);};
+        tx.onerror=()=>reject(failure||tx.error);
+        tx.onabort=()=>reject(failure||tx.error||Error("Measurement update canceled."));
+    });
+}
+function mutateQuantityUnits(operation){
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","settings"],"readwrite"),items=tx.objectStore("items"),settings=tx.objectStore("settings");
+        const req=items.getAll(),directory=settings.get(QUANTITY_UNIT_DIRECTORY);
+        let pending=2,result,failure;
+        const apply=()=>{
+            if(--pending)return;
+            try{
+                result=unitManagementPlan(req.result,directory.result,operation);
+                const stamp=new Date().toISOString();
+                for(const item of result.items)items.put({...item,updatedAt:stamp});
+                settings.put({...directory.result,id:QUANTITY_UNIT_DIRECTORY,value:result.rows,updatedAt:stamp});
+            }catch(e){failure=e;tx.abort();}
+        };
+        req.onsuccess=directory.onsuccess=apply;
+        tx.oncomplete=()=>{window.cloudLocalChanged?.();resolve(result);};
+        tx.onerror=()=>reject(failure||tx.error);
+        tx.onabort=()=>reject(failure||tx.error||Error("Measurement change canceled."));
+    });
+}
 function quantityUnitWords(value){return String(value||"").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();}
 function suggestQuantityUnit(item,product=null){
     const name=quantityUnitWords(item?.name),category=quantityUnitWords(item?.category);
@@ -260,8 +404,9 @@ function saveRecord(storeName, record, options={}) {
         const inventoryWrite=storeName==="inventory";
         const remembered=storeName==="items"&&typeof options.rememberCategory==="string"?options.rememberCategory.trim().replace(/\s+/g," "):"";
         const scope=zeroItem||inventoryWrite?["items","inventory"]:[storeName];
-        if(remembered)scope.push("settings");
-        const transaction=db.transaction(remembered||scope.length>1?scope:storeName,"readwrite");
+        const rememberedUnit=storeName==="items"&&typeof options.rememberUnit==="string"?cleanUnit(options.rememberUnit):"";
+        if(remembered||rememberedUnit)scope.push("settings");
+        const transaction=db.transaction(remembered||rememberedUnit||scope.length>1?scope:storeName,"readwrite");
         const store=transaction.objectStore(storeName);
         let failure;
         // Save the custom directory entry in the same transaction as the item.
@@ -275,6 +420,20 @@ function saveRecord(storeName, record, options={}) {
                 const key=v=>v.trim().replace(/\s+/g," ").normalize("NFKC").toLocaleLowerCase();
                 if(!names.some(name=>key(name)===key(remembered))){
                     settings.put({...previous,id:"itemCategories",value:[...names,remembered],updatedAt:stamp});
+                }
+            };
+        }
+        if(rememberedUnit){
+            const settings=transaction.objectStore("settings"),req=settings.get(QUANTITY_UNIT_DIRECTORY);
+            req.onsuccess=()=>{
+                const record=req.result;
+                const rows=quantityUnitDirectory([],record);
+                if(!findQuantityUnit(rows,rememberedUnit)){
+                    const pair=guessCustomUnit(rememberedUnit);
+                    if(!findQuantityUnit(rows,pair.singular)&&!findQuantityUnit(rows,pair.plural)){
+                        rows.push(pair);rows.sort((a,b)=>unitKey(a.singular).localeCompare(unitKey(b.singular),"en"));
+                        settings.put({...record,id:QUANTITY_UNIT_DIRECTORY,value:rows,updatedAt:stamp});
+                    }
                 }
             };
         }

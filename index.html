@@ -608,14 +608,14 @@
           <label for="edit-count">Amount on hand (optional)</label>
           <div class="quantity-controls quantity-form-controls">
               <button type="button" class="secondary-button" id="edit-count-minus" aria-label="Decrease amount on hand" disabled>−</button>
-              <input type="number" class="quantity-form-value" id="edit-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="edit-count-hint">
+              <div class="quantity-form-center"><input type="number" class="quantity-form-value" id="edit-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="edit-count-hint"><span id="edit-count-unit" class="quantity-form-unit" hidden></span></div>
               <button type="button" class="secondary-button" id="edit-count-plus" aria-label="Increase amount on hand">+</button>
           </div>
           <p class="muted quantity-hint" id="edit-count-hint">Blank = not counted.</p>
           <label for="edit-unit-picker">Unit of measurement</label>
           <select id="edit-unit-picker"><option value="">No unit selected</option></select>
           <div id="edit-unit-custom" hidden>
-              <label for="edit-unit">Custom unit</label><input id="edit-unit" placeholder="e.g. trays">
+              <label for="edit-unit">Custom unit</label><input id="edit-unit" maxlength="80" placeholder="e.g. Tray">
           </div>
           <p class="muted" id="edit-unit-hint" hidden>Suggested from the item. Change it if needed.</p>
           <label for="edit-count-kind">Count represents</label><select id="edit-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
@@ -774,7 +774,7 @@
           <label for="add-count">Amount on hand (optional)</label>
           <div class="quantity-controls quantity-form-controls">
               <button type="button" class="secondary-button" id="add-count-minus" aria-label="Decrease amount on hand" disabled>−</button>
-              <input type="number" class="quantity-form-value" id="add-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="add-count-hint">
+              <div class="quantity-form-center"><input type="number" class="quantity-form-value" id="add-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="add-count-hint"><span id="add-count-unit" class="quantity-form-unit" hidden></span></div>
               <button type="button" class="secondary-button" id="add-count-plus" aria-label="Increase amount on hand">+</button>
           </div>
           <p class="muted quantity-hint" id="add-count-hint">Blank = not counted.</p>
@@ -782,7 +782,7 @@
           <label for="add-unit-picker">Unit of measurement</label>
           <select id="add-unit-picker"><option value="">No unit selected</option></select>
           <div id="add-unit-custom" hidden>
-              <label for="add-unit">Custom unit</label><input id="add-unit" placeholder="e.g. trays">
+              <label for="add-unit">Custom unit</label><input id="add-unit" maxlength="80" placeholder="e.g. Tray">
           </div>
           <p class="muted" id="add-unit-hint" hidden>Suggested from the item. Change it if needed.</p>
         </div>
@@ -994,6 +994,41 @@
             <button type="button" class="secondary-button" data-screen="settings">Back to Settings</button>
         </section>
 
+        <section id="units-screen" class="screen" hidden>
+            <h2>Manage Units of Measurement</h2>
+            <p class="muted" id="unit-manager-summary"></p>
+            <form id="unit-manager-add-form" class="card">
+                <label for="unit-manager-new-singular">Singular form</label>
+                <input id="unit-manager-new-singular" maxlength="80" required placeholder="e.g. Tray">
+                <label for="unit-manager-new-plural">Plural form</label>
+                <input id="unit-manager-new-plural" maxlength="80" required placeholder="e.g. Trays">
+                <button type="submit" class="primary-button">+ Add measurement</button>
+            </form>
+            <section class="card">
+                <label for="unit-manager-existing">Your measurements</label>
+                <select id="unit-manager-existing"><option value="">Choose a measurement…</option></select>
+                <div id="unit-manager-edit" hidden>
+                    <p id="unit-manager-count" class="muted"></p>
+                    <form id="unit-manager-rename-form">
+                        <label for="unit-manager-singular">Singular form</label>
+                        <input id="unit-manager-singular" maxlength="80" required>
+                        <label for="unit-manager-plural">Plural form</label>
+                        <input id="unit-manager-plural" maxlength="80" required>
+                        <button type="submit" class="secondary-button">Save measurement</button>
+                    </form>
+                    <hr class="category-manager-rule">
+                    <label for="unit-manager-target">Replacement measurement (optional)</label>
+                    <select id="unit-manager-target"><option value="">No replacement / clear unit</option></select>
+                    <button type="button" id="unit-manager-merge" class="secondary-button" disabled>Merge into selected unit</button>
+                    <button type="button" id="unit-manager-delete" class="danger-button">Delete measurement</button>
+                    <p class="muted">Removing or merging a measurement never changes item counts or recipe amounts.</p>
+                </div>
+            </section>
+            <button type="button" id="unit-manager-restore" class="secondary-button">Restore missing default measurements</button>
+            <p id="unit-manager-status" class="muted" role="status" aria-live="polite"></p>
+            <button type="button" class="secondary-button" data-screen="settings">Back to Settings</button>
+        </section>
+
         <!-- SETTINGS SCREEN -->
 
         <section id="settings-screen"
@@ -1055,6 +1090,11 @@
             <section class="card">
                 <h3>Categories</h3>
                 <button type="button" class="secondary-button" data-screen="categories">Manage categories</button>
+            </section>
+
+            <section class="card">
+                <h3>Units of Measurement</h3>
+                <button type="button" class="secondary-button" data-screen="units">Manage units of measurement</button>
             </section>
 
             <section class="card" id="cloud-sync-card">
@@ -1125,7 +1165,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.10</p>
+<p>Home Shopping — Version 0.6.11</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
@@ -1180,6 +1220,20 @@
 
     </nav>
 
+
+    <dialog id="shopping-note-dialog" aria-labelledby="shopping-note-title">
+        <form id="shopping-note-form">
+            <h2 id="shopping-note-title">Shopping note</h2>
+            <label for="shopping-note-text">Shopping note</label>
+            <textarea id="shopping-note-text" rows="3" maxlength="240" placeholder="e.g. Get the reduced-sodium option"></textarea>
+            <p id="shopping-note-status" class="danger-text" role="status" aria-live="polite"></p>
+            <div class="shopping-note-actions">
+                <button type="button" class="secondary-button" id="shopping-note-remove">Remove note</button>
+                <button type="button" class="secondary-button" id="shopping-note-cancel">Cancel</button>
+                <button type="submit" class="primary-button" id="shopping-note-save">Done</button>
+            </div>
+        </form>
+    </dialog>
 
     <!-- APPLICATION SCRIPTS -->
 
