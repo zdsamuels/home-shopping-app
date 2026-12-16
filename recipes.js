@@ -21,10 +21,11 @@ function renderQuantity(item) {
     const q = quantityInfo(item);
     const unit=item.quantityTracking?.unit||"";
     const spare=item.quantityTracking?.kind==="spare";
-    const label=q?String(q.count)+(unit?" "+unit:"")+(spare?" spare":""):spare?"Set spare count":"Set count";
+    const label=q?String(q.count):"0";
     const suffix=spare?" spare quantity":" quantity";
     const name=escapeHTML(item.name);
-    return `<div class="quantity-controls"><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="-1" aria-label="Decrease ${name}${suffix}" ${!q||q.count===0?'disabled':''}>−</button><button type="button" class="secondary-button quantity-value" data-action="quantity-set" data-id="${escapeHTML(item.id)}" aria-label="${name}${suffix}: ${q?escapeHTML(label):'not counted'}. Enter an exact amount.">${escapeHTML(label)}</button><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="1" aria-label="Increase ${name}${suffix}">+</button></div>`;
+    const detail=[unit,spare?"spare":"",q?"":"not counted"].filter(Boolean).join(" · ");
+    return `<div class="quantity-controls"><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="-1" aria-label="Decrease ${name}${suffix}" ${!q||q.count===0?'disabled':''}>−</button><button type="button" class="secondary-button quantity-value ${q?'':'quantity-unrecorded'}" data-action="quantity-set" data-id="${escapeHTML(item.id)}" aria-label="${name}${suffix}: ${q?escapeHTML(label+(unit?" "+unit:"")):'not counted'}. Enter an exact amount." title="${q?escapeHTML(label+(unit?" "+unit:"")):'Not counted; tap to set the amount'}">${escapeHTML(label)}</button><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="1" aria-label="Increase ${name}${suffix}">+</button></div>${detail?`<div class="quantity-unit-caption">${escapeHTML(detail)}</div>`:""}`;
 }
 async function adjustItemQuantity(id, delta) {
     return changeTrackedQuantity(id,delta);
@@ -39,6 +40,87 @@ async function setItemQuantity(id) {
     if(!Number.isFinite(count)||count<0){alert("Enter a number of zero or more.");return;}
     return changeTrackedQuantity(id,0,count);
 }
+function unitPickerValue(prefix,raw="",suggested=false){
+    const input=field(prefix+"-unit"),picker=field(prefix+"-unit-picker"),custom=field(prefix+"-unit-custom"),hint=field(prefix+"-unit-hint");
+    if(!input||!picker||!custom||!hint)return;
+    // Keep saved units byte-for-byte, including older plural or custom labels.
+    const unit=String(raw||"");
+    const option=unit&&!QUANTITY_UNITS.includes(unit)?'<option value="__saved__">Current: '+escapeHTML(unit)+'</option>':"";
+    picker.innerHTML='<option value="">No unit selected</option>'+QUANTITY_UNITS.map(u=>'<option value="'+u+'">'+u[0].toUpperCase()+u.slice(1)+'</option>').join("")+option+'<option value="__custom__">Custom…</option>';
+    input.value=unit;
+    if(picker.dataset)picker.dataset.savedUnit=unit;
+    picker.value=unit?(QUANTITY_UNITS.includes(unit)?unit:"__saved__"):"";
+    custom.hidden=true; input.required=false;
+    hint.hidden=!suggested||!unit;
+}
+let addUnitProduct=null;
+function suggestAddUnit(product=null){
+    const input=field("add-unit"),picker=field("add-unit-picker"),name=field("item-name")?.value.trim()||"";
+    if(!input||!picker||input.dataset?.userEdited==="true")return;
+    if(product)addUnitProduct={name,product};
+    if(addUnitProduct&&addUnitProduct.name!==name)addUnitProduct=null;
+    const existing=appItems.find(i=>String(i.name).trim().toLowerCase()===name.toLowerCase());
+    const suggested=existing?existing.quantityTracking?.unit||"":suggestQuantityUnit({name,category:field("add-item-category")?.value||""},addUnitProduct?.product);
+    unitPickerValue("add",suggested,!existing&&!!suggested);
+}
+function resetQuickQuantityControls(){
+    addUnitProduct=null;
+    for(const id of ["add-unit","add-count-kind"]){const el=field(id);if(el?.dataset)delete el.dataset.userEdited;}
+    unitPickerValue("add", "");
+    updateQuantityForm("add");
+}
+function updateQuantityForm(prefix){
+    const input=field(prefix+"-count"),minus=field(prefix+"-count-minus"),hint=field(prefix+"-count-hint");
+    if(!input||!minus||!hint)return;
+    const count=input.value===""?null:Number(input.value);
+    minus.disabled=count===null||!Number.isFinite(count)||count<=0;
+    hint.textContent=count===null?"Not counted yet.":"";
+    if(prefix==="edit")syncEditQuantityStatus(input.dataset?.lastCount==="");
+    if(input.dataset)input.dataset.lastCount=input.value;
+}
+// A stepper only changes draft form fields. Save/Cancel still control persistence.
+function stepQuantityForm(prefix,delta){
+    const input=field(prefix+"-count"),n=input.value===""?null:Number(input.value);
+    if(![1,-1].includes(delta)||n===null&&delta<0||n!==null&&(!Number.isFinite(n)||n<0))return;
+    const count=n===null?1:Math.max(0,Math.round((n+delta)*1e8)/1e8);
+    if(!Number.isFinite(count))return;
+    input.value=String(count);
+    updateQuantityForm(prefix);
+}
+function setupQuantityControls(){
+    for(const prefix of ["add","edit"]){
+        const unit=field(prefix+"-unit"),picker=field(prefix+"-unit-picker"),custom=field(prefix+"-unit-custom"),hint=field(prefix+"-unit-hint");
+        const count=field(prefix+"-count"),kind=field(prefix+"-count-kind");
+        picker.addEventListener("change",()=>{
+            unit.dataset.userEdited="true";
+            hint.hidden=true;
+            const value=picker.value;
+            custom.hidden=value!=="__custom__";unit.required=value==="__custom__";
+            if(value==="__custom__"){unit.value="";unit.focus();}
+            else unit.value=value==="__saved__"?(picker.dataset.savedUnit||""):value;
+        });
+        unit.addEventListener("input",()=>{unit.dataset.userEdited="true";hint.hidden=true;});
+        count.addEventListener("input",()=>updateQuantityForm(prefix));
+        kind.addEventListener("change",()=>{kind.dataset.userEdited="true";updateQuantityForm(prefix);});
+        field(prefix+"-count-minus").addEventListener("click",()=>stepQuantityForm(prefix,-1));
+        field(prefix+"-count-plus").addEventListener("click",()=>stepQuantityForm(prefix,1));
+    }
+    field("item-name").addEventListener("input",()=>suggestAddUnit());
+    field("add-category-picker").addEventListener("change",()=>suggestAddUnit());
+    field("add-item-category").addEventListener("input",()=>suggestAddUnit());
+    resetQuickQuantityControls();
+}
+function quickQuantityPatch(extras,existing,unitTouched=false,kindTouched=false){
+    const q=extras.quantityTracking,old=existing?.quantityTracking;
+    if(!existing)return q.count!==null||q.unit||q.kind==="spare"?q:null;
+    // A Quick Add with a blank count cannot erase existing quantity/spare mode.
+    const next={...old,count:q.count===null?old?.count??null:q.count,
+        unit:unitTouched?q.unit:old?.unit||q.unit||"",
+        kind:kindTouched||!old?q.kind:old.kind==="spare"?"spare":"total"};
+    if(!old&&next.count===null&&!next.unit&&next.kind!=="spare"&&!unitTouched&&!kindTouched)return null;
+    return JSON.stringify(next)===JSON.stringify(old)?null:next;
+}
+
 const COOKING_PRESETS=['Bake','Broil','Roast','Microwave','Pan sear','Sauté','Boil','Simmer','Steam','Grill','Air fry','Slow cook','Pressure cook','Blend','Mix','Toast','No cooking required'];
 function cookingPresetHTML(method=''){
     const preset=COOKING_PRESETS.includes(method),custom=!!method&&!preset;
@@ -70,6 +152,7 @@ function populateItemExtras(item) {
     const q = quantityInfo(item);
     field('edit-count').value = q?.count ?? '';
     field('edit-unit').value = item.quantityTracking?.unit || '';
+    unitPickerValue('edit',item.quantityTracking?.unit||'');
     field('edit-count-kind').value = item.quantityTracking?.kind === 'spare' ? 'spare' : 'total';
     field('item-cooking-methods').replaceChildren();
     (Array.isArray(item.cookingMethods) ? item.cookingMethods : []).forEach(method => appendCookingMethod(method));
@@ -1190,7 +1273,7 @@ function buildImportedRecipe(draft,choices,currentItems,makeId=createId,now=new 
             if(!name||name.length>200)throw Error('Enter a name (up to 200 characters) for every new item.');
             if(currentItems.some(item=>importNameKey(item.name)===key))throw Error('“'+name+'” already exists. Choose that inventory item instead.');
             let item=byName.get(key);
-            if(!item){item={id:makeId(),name,category:'Uncategorized',storage:'',notes:'',trackInventory:true,restock:true,storeLocations:{},updatedAt:now};byName.set(key,item);created.push(item);}
+            if(!item){item={id:makeId(),name,category:'Uncategorized',storage:'',notes:'',trackInventory:true,restock:true,storeLocations:{},updatedAt:now};if(typeof quantityUnitMigrationPatch==='function')item=quantityUnitMigrationPatch(item)||item;byName.set(key,item);created.push(item);}
             return item;
         }
         if(choice.type==='unlinked')return null;

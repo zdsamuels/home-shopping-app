@@ -167,6 +167,80 @@ function getRecord(storeName, id) {
 // SAVE OR UPDATE RECORD
 // ========================================
 
+// Local, conservative package suggestions. These never convert a count or
+// treat the barcode's package weight/volume as the number on hand.
+const QUANTITY_UNITS=["bag","bar","bottle","box","bunch","can","carton","clove","container","cup","gallon","gram","jar","liter","loaf","milliliter","ounce","pack","piece","pint","pound","quart","roll","sheet","slice","stick","tablespoon","teaspoon","tube","tub","unit"];
+function quantityUnitWords(value){return String(value||"").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();}
+function suggestQuantityUnit(item,product=null){
+    const name=quantityUnitWords(item?.name),category=quantityUnitWords(item?.category);
+    if(!name)return "";
+    const text=[name,quantityUnitWords(product?.generic),quantityUnitWords(product?.brand)].filter(Boolean).join(" ");
+    // Explicit container wording is stronger than a category (e.g. jar of salsa).
+    const written=name.match(/^(?:\d+ )?(bag|bar|bottle|box|bunch|can|carton|container|jar|loaf|pack|roll|stick|tube|tub)s? of\b/);
+    if(written)return written[1];
+    const packed=name.match(/\b(?:in (?:a |an )?|packaged in (?:a |an )?)(bag|bottle|box|can|carton|jar|tub|tube)\b/);
+    if(packed)return packed[1];
+    const productSize=quantityUnitWords(product?.size);
+    const sizePackage=productSize.match(/^\d+ (bags?|bottles?|boxes|cans?|cartons?|jars?|tubs?|tubes?|rolls?|packs?)$/);
+    // Multiple packages in a barcode size are not necessarily the inventory unit.
+    if(sizePackage&&/^1 /.test(productSize)){
+        const v=sizePackage[1];return v==="boxes"?"box":v.replace(/s$/,"");
+    }
+    if(/\b(?:canned|tinned)\b/.test(name)||category==="canned goods")return "can";
+    if(/\b(?:frozen (?:peas|corn|vegetables|broccoli|berries|fruit)|(?:peas|corn|vegetables|broccoli|berries|fruit) frozen)\b/.test(text)||category==="frozen foods"&&/\b(?:peas|corn|vegetables|broccoli|berries|fruit)\b/.test(name))return "bag";
+    if(/\b(?:cream cheese|sour cream|hummus|yogurt|yoghurt)\b/.test(text))return "tub";
+    if(/\b(?:peanut butter|almond butter|nut butter|jam|jelly|preserves|marmalade|pickles|pasta sauce|marinara sauce)\b/.test(text))return "jar";
+    if(/\b(?:butter)\b/.test(text)&&!/\b(?:spread|whipped|tub|apple|body|shea|cocoa|cookies?|nut|crackers?|biscuits?)\b/.test(text))return "stick";
+    if(/\b(?:toothpaste|dental cream)\b/.test(text))return "tube";
+    if(/\b(?:bar soap|soap bar|chocolate bar|granola bar|protein bar)\b/.test(text))return "bar";
+    if(/\b(?:shampoo|conditioner|body wash|hand soap|dish soap|mouthwash|lotion|olive oil|vegetable oil|canola oil|vinegar|ketchup|mustard|all purpose cleaner|spray cleaner|liquid laundry detergent)\b/.test(text))return "bottle";
+    if(/\b(?:paper towels?|toilet paper|aluminum foil|aluminium foil|parchment paper|plastic wrap)\b/.test(text))return "roll";
+    if(/\b(?:special k|cheerios|chex|rice krispies|frosted flakes|raisin bran|cereal|corn flakes|fruit loops|froot loops|cinnamon toast crunch)\b/.test(text)||category==="cereal")return "box";
+    if(/\b(?:spaghetti|linguine|fettuccine|angel hair|penne|macaroni|dry pasta)\b/.test(text)&&!/\b(?:fresh|frozen|sauce|meal|dinner|cooked|canned)\b/.test(name))return "box";
+    if(/\b(?:potato chips|tortilla chips|pretzels|popcorn kernels|flour|granulated sugar|brown sugar)\b/.test(text))return "bag";
+    if(/\b(?:bananas?|scallions?|green onions?|cilantro bunch|parsley bunch)\b/.test(text))return typeof item?.quantityTracking?.count==="number"?"":"bunch";
+    if(/\b(?:bread loaf|sandwich bread|sliced bread|white bread|whole wheat bread)\b/.test(text))return "loaf";
+    if(/\b(?:egg carton|carton eggs)\b/.test(text))return "carton";
+    if(/\b(?:batteries|battery)\b/.test(text)){
+        // A previously counted 16 batteries might mean individual cells, not packs.
+        return typeof item?.quantityTracking?.count==="number"?"":"pack";
+    }
+    return "";
+}
+function quantityUnitMigrationPatch(item){
+    if(!item||item.trackInventory===false||String(item.quantityTracking?.unit||"").trim())return null;
+    const unit=suggestQuantityUnit(item);
+    if(!unit)return null;
+    return {...item,quantityTracking:{count:null,kind:"total",...item.quantityTracking,unit}};
+}
+const QUANTITY_UNIT_MIGRATION="quantityUnitsSuggestedV1";
+async function migrateQuantityUnits(){
+    if(await getSetting(QUANTITY_UNIT_MIGRATION)===true)return 0;
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","settings"],"readwrite"),items=tx.objectStore("items"),settings=tx.objectStore("settings");
+        let count=0,changed=false,failure;
+        const check=settings.get(QUANTITY_UNIT_MIGRATION);
+        check.onsuccess=()=>{
+            if(check.result?.value===true)return;
+            const req=items.getAll();
+            req.onsuccess=()=>{
+                try{
+                    for(const item of req.result){
+                        const next=quantityUnitMigrationPatch(item);
+                        if(next){items.put(next);count++;}
+                    }
+                    // Deterministic metadata: both devices migrating the same
+                    // snapshot produce identical content, not timestamp conflicts.
+                    settings.put({id:QUANTITY_UNIT_MIGRATION,value:true});changed=true;
+                }catch(e){failure=e;tx.abort();}
+            };
+        };
+        tx.oncomplete=()=>{if(changed)window.cloudLocalChanged?.();resolve(count);};
+        tx.onerror=()=>reject(failure||tx.error);
+        tx.onabort=()=>reject(failure||tx.error||Error("Unit suggestion update canceled."));
+    });
+}
+
 // A zero total count is definitive; blank counts and spare counts are not.
 function hasZeroTotal(item) {
     return !!item && item.trackInventory !== false &&
@@ -338,10 +412,14 @@ function changeTrackedQuantity(id,delta,exactCount=null){
             const stamp=new Date().toISOString();
             result={...item,quantityTracking:{...q,kind:q?.kind==="spare"?"spare":"total",count},updatedAt:stamp};
             items.put(result);
-            if(hasZeroTotal(result)){
+            const restocked=result.quantityTracking.kind!=="spare"&&count>0&&(!known||hasZeroTotal(item));
+            if(hasZeroTotal(result)||restocked){
                 const stock=inventory.getAll();
                 stock.onsuccess=()=>{
-                    const patch=zeroStockPatch(result,stock.result.find(row=>row.itemId===id),stamp);
+                    const previous=stock.result.find(row=>row.itemId===id);
+                    const patch=hasZeroTotal(result)?zeroStockPatch(result,previous,stamp):
+                        (hasZeroTotal(item)||previous?.status==="out")&&previous?.status!=="unknown"
+                        ?{...previous,id:previous?.id||id,itemId:id,status:"unknown",lastChecked:stamp,updatedAt:stamp}:null;
                     if(patch)inventory.put(patch);
                 };
             }

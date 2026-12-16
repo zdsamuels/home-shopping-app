@@ -356,6 +356,7 @@ async function refreshData() {
 
 async function refreshApp() {
 
+    await migrateQuantityUnits();
     await refreshData();
 
     await getStorageLocationNames();
@@ -2517,10 +2518,12 @@ async function editItem(itemId, freshnessOnly=false) {
     document.getElementById("edit-bag-size").value=bagSizeSetting(item);
     document.getElementById("edit-shopping-options").open=false;
     populateItemExtras(item);
+    document.getElementById("edit-delete-item").dataset.id=item.id;
     const statusControl=document.getElementById("edit-item-status");
     statusControl.disabled=false;
     delete statusControl.dataset.beforeZero;
-    syncEditQuantityStatus();
+    delete document.getElementById("edit-count").dataset.lastCount;
+    updateQuantityForm("edit");
     populateFreshnessEditor(item,inventoryFor(item.id));
     if(freshnessOnly)document.getElementById("edit-freshness").open=true;
     renderAisleChoices(true);
@@ -2534,7 +2537,7 @@ async function editItem(itemId, freshnessOnly=false) {
 // QUICK ADD
 // ========================================
 
-function syncEditQuantityStatus(){
+function syncEditQuantityStatus(wasUncounted=false){
     const count=document.getElementById("edit-count").value;
     const kind=document.getElementById("edit-count-kind").value;
     const status=document.getElementById("edit-item-status");
@@ -2544,8 +2547,11 @@ function syncEditQuantityStatus(){
         status.value="out";status.disabled=true;
     }else if(status.disabled){
         status.disabled=false;
-        status.value=status.dataset.beforeZero||"out";
+        // A positive total after an Out/zero draft needs review, not a guessed Good/Low.
+        status.value=count!==""&&Number(count)>0&&kind!=="spare"?"unknown":status.dataset.beforeZero||"out";
         delete status.dataset.beforeZero;
+    }else if(wasUncounted&&count!==""&&Number(count)>0&&kind!=="spare"&&status.value==="out"){
+        status.value="unknown";
     }
 }
 async function handleEditItem(event) {
@@ -2758,7 +2764,7 @@ async function handleQuickAdd(event) {
     const priorInventory=existing?await getItemInventory(existing.id):null;
     const stockChoice=document.getElementById("add-stock-status")?.value||"default";
     const stockExplicit=["good","low","out","unknown"].includes(stockChoice);
-    const stockStatus=quickAddStockStatus(destination,stockChoice,priorInventory);
+    let stockStatus=quickAddStockStatus(destination,stockChoice,priorInventory);
     let fresh;
     try{fresh=freshnessFormPatch(freshnessFormValues("add"),{item:existing||{},inventory:priorInventory||{},quick:true,includeDates:destination==="inventory"});}
     catch(e){document.getElementById("add-freshness").open=true;alert(e.message);return;}
@@ -2771,7 +2777,13 @@ async function handleQuickAdd(event) {
     }
     const bagSize=document.getElementById("add-bag-size").value;
     if(BAG_SIZES.includes(bagSize)&&bagSize!=="auto")extraPatch.shoppingBagSize=bagSize;
-    if (extras.quantityTracking.count !== null || extras.quantityTracking.unit || !existing&&extras.quantityTracking.kind==="spare") extraPatch.quantityTracking = extras.quantityTracking;
+    const unitTouched=document.getElementById("add-unit")?.dataset?.userEdited==="true";
+    const kindTouched=document.getElementById("add-count-kind")?.dataset?.userEdited==="true";
+    if(!existing&&!extras.quantityTracking.unit&&!unitTouched)extras.quantityTracking.unit=suggestQuantityUnit({name,category});
+    const qtyPatch=quickQuantityPatch(extras,existing,unitTouched,kindTouched);
+    if(qtyPatch)extraPatch.quantityTracking=qtyPatch;
+    const restocked=existing&&qtyPatch?.kind!=="spare"&&qtyPatch?.count>0&&extras.quantityTracking.count!==null&&(hasZeroTotal(existing)||existing.quantityTracking?.count==null&&priorInventory?.status==="out");
+    if(restocked&&!stockExplicit)stockStatus="unknown";
     if (extras.cookingMethods.length) extraPatch.cookingMethods = extras.cookingMethods;
     if (existing && Object.keys(extraPatch).length && !confirm('This item already exists. Update its entered quantity, freshness guidance, shopping options, barcode links or cooking information?')) return;
 
@@ -2875,12 +2887,13 @@ async function handleQuickAdd(event) {
         const dates=mixed?oldestStockPatch(fresh.inventoryPatch,priorInventory):fresh.inventoryPatch;
         await saveRecord("inventory",{...current,id:current?.id||item.id,itemId:item.id,status:stockStatus,lastChecked:new Date().toISOString(),...reset,...dates,...(mixed?{freshnessNeedsReview:true}:{})});
 
-    } else if(stockExplicit) {
+    } else if(stockExplicit||restocked) {
         const current=await getItemInventory(item.id);
         await saveRecord("inventory",{...current,id:current?.id||item.id,itemId:item.id,status:stockStatus,lastChecked:new Date().toISOString()});
     }
 
     event.target.reset();
+    resetQuickQuantityControls();
     populateCategoryPicker("add",true);
     syncFreshnessAddDestination();updateFreshnessGuide("add");
     document.getElementById("quick-cooking-methods").replaceChildren();
@@ -2903,6 +2916,38 @@ async function handleQuickAdd(event) {
 // ========================================
 // ACTION HANDLER
 // ========================================
+
+function recipesUsingItem(recipes,id){
+    return recipes.filter(recipe=>(recipe.ingredients||[]).some(ingredient=>ingredientIds(ingredient).includes(id)));
+}
+function deleteRecipeWarning(recipes){
+    return "This item is used in the following recipes:\n\n"+recipes.map(recipe=>recipe.name).join("\n")+"\n\nDeletion is blocked to protect your recipes.";
+}
+// Recheck references and remove the latest related records under one lock.
+function deleteItemSafely(id,removeHistory){
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","recipes","inventory","shoppingList","purchaseHistory"],"readwrite");
+        const itemStore=tx.objectStore("items");
+        const recipes=tx.objectStore("recipes").getAll(),item=itemStore.get(id);
+        let pending=2,removed=false,blocked=[],failure;
+        const apply=()=>{
+            if(--pending)return;
+            try{
+                blocked=recipesUsingItem(recipes.result,id);
+                if(blocked.length||!item.result)return;
+                for(const name of ["inventory","shoppingList",...(removeHistory?["purchaseHistory"]:[])]){
+                    const store=tx.objectStore(name),req=store.getAll();
+                    req.onsuccess=()=>{for(const row of req.result)if(row.itemId===id)store.delete(row.id);};
+                }
+                itemStore.delete(id);removed=true;
+            }catch(e){failure=e;tx.abort();}
+        };
+        recipes.onsuccess=apply;item.onsuccess=apply;
+        tx.oncomplete=()=>{if(removed)window.cloudLocalChanged?.();resolve({removed,blocked});};
+        tx.onerror=()=>reject(failure||tx.error);
+        tx.onabort=()=>reject(failure||tx.error||Error("Deletion failed."));
+    });
+}
 
 function setupActions() {
 
@@ -3037,90 +3082,24 @@ case "add-shopping":
                         break;
 
 case "delete-item": {
-
-    const item = itemFor(id);
-
-    if (!item) break;
-
-    const usedInRecipes = appRecipes.filter(recipe =>
-        (recipe.ingredients || []).some(ingredient => ingredientIds(ingredient).includes(id))
+    const item=itemFor(id);
+    if(!item)break;
+    const usedInRecipes=recipesUsingItem(await getAllRecords("recipes"),id);
+    if(usedInRecipes.length){alert(deleteRecipeWarning(usedInRecipes));break;}
+    const confirmed=confirm(
+        `Permanently delete "${item.name}"?\n\n`+
+        "This will remove it from your item database, inventory and shopping list."
     );
-
-    if (usedInRecipes.length > 0) {
-        alert(
-            "This item is used in the following recipes:\n\n" +
-            usedInRecipes.map(recipe => recipe.name).join("\n") +
-            "\n\nDeletion is blocked to protect your recipes."
-        );
-        break;
+    if(!confirmed)break;
+    const purchases=await getAllRecords("purchaseHistory");
+    const removeHistory=purchases.some(entry=>entry.itemId===id)&&confirm(
+        "Would you also like to delete the purchase history for this item? Choose OK for accidental or test purchases."
+    );
+    const result=await deleteItemSafely(id,removeHistory);
+    if(result.blocked.length){alert(deleteRecipeWarning(result.blocked));break;}
+    if(activeScreen==="edit-item"&&document.getElementById("edit-item-id").value===id){
+        await refreshApp();showScreen(editReturnScreen);return;
     }
-
-    const confirmed = confirm(
-        `Permanently delete "${item.name}"?\n\n` +
-        "This will remove it from your item database, " +
-        "inventory and shopping list."
-    );
-
-    if (!confirmed) break;
-
-    const purchases = await getAllRecords("purchaseHistory");
-    const inventory = await getAllRecords("inventory");
-    const shopping = await getAllRecords("shoppingList");
-
-    const relatedPurchases = purchases.filter(
-        entry => entry.itemId === id
-    );
-
-    const removeHistory = relatedPurchases.length > 0 &&
-        confirm(
-            "Would you also like to delete the purchase history " +
-            "for this item? Choose OK for accidental or test purchases."
-        );
-
-    await new Promise((resolve, reject) => {
-
-        const transaction = db.transaction(
-            [
-                "items",
-                "inventory",
-                "shoppingList",
-                "purchaseHistory"
-            ],
-            "readwrite"
-        );
-
-        inventory.filter(entry => entry.itemId === id)
-            .forEach(entry => {
-                transaction.objectStore("inventory")
-                    .delete(entry.id);
-            });
-
-        shopping.filter(entry => entry.itemId === id)
-            .forEach(entry => {
-                transaction.objectStore("shoppingList")
-                    .delete(entry.id);
-            });
-
-        if (removeHistory) {
-            relatedPurchases.forEach(entry => {
-                transaction.objectStore("purchaseHistory")
-                    .delete(entry.id);
-            });
-        }
-
-        transaction.objectStore("items").delete(id);
-
-        transaction.oncomplete = () => { window.cloudLocalChanged?.(); resolve(); };
-
-        transaction.onerror = () =>
-            reject(transaction.error);
-
-        transaction.onabort = () =>
-            reject(transaction.error ||
-                new Error("Deletion failed."));
-
-    });
-
     break;
 }
                     case "edit-freshness":
@@ -3274,6 +3253,7 @@ async function initializeApp() {
         setupShoppingTrip();
         setupShoppingShare();
         setupCategoryControls();
+        setupQuantityControls();
         setupCategoryManager();
 
         updateConnectionStatus();
@@ -3354,7 +3334,7 @@ document.getElementById("edit-item-form")
     .addEventListener("submit", async event => {
 
         event.preventDefault();
-        const buttons = [...event.currentTarget.querySelectorAll('button[type="submit"]')];
+        const buttons = [...event.currentTarget.querySelectorAll('button[type="submit"], #edit-delete-item')];
         if (buttons.some(b=>b.disabled)) return;
         buttons.forEach(b=>b.disabled=true);
         try {
@@ -3537,9 +3517,6 @@ if ("serviceWorker" in navigator) {
 // ========================================
 
 document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("edit-count").addEventListener("input",syncEditQuantityStatus);
-    document.getElementById("edit-count-kind").addEventListener("change",syncEditQuantityStatus);
-
     const exportButton =
         document.getElementById("export-backup");
 

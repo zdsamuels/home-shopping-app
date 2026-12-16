@@ -605,8 +605,19 @@
     </details>
         <fieldset class="item-extras">
           <legend>Quantity (optional)</legend>
-          <label for="edit-count">Amount on hand (blank = not tracked)</label><input type="number" id="edit-count" min="0" step="any" inputmode="decimal">
-          <label for="edit-unit">Unit</label><input id="edit-unit" placeholder="e.g. bottles, boxes, rolls">
+          <label for="edit-count">Amount on hand (optional)</label>
+          <div class="quantity-controls quantity-form-controls">
+              <button type="button" class="secondary-button" id="edit-count-minus" aria-label="Decrease amount on hand" disabled>−</button>
+              <input type="number" class="quantity-form-value" id="edit-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="edit-count-hint">
+              <button type="button" class="secondary-button" id="edit-count-plus" aria-label="Increase amount on hand">+</button>
+          </div>
+          <p class="muted quantity-hint" id="edit-count-hint">Blank = not counted.</p>
+          <label for="edit-unit-picker">Unit of measurement</label>
+          <select id="edit-unit-picker"><option value="">No unit selected</option></select>
+          <div id="edit-unit-custom" hidden>
+              <label for="edit-unit">Custom unit</label><input id="edit-unit" placeholder="e.g. trays">
+          </div>
+          <p class="muted" id="edit-unit-hint" hidden>Suggested from the item. Change it if needed.</p>
           <label for="edit-count-kind">Count represents</label><select id="edit-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
           <p class="muted">A total of 0 automatically marks this item Out. Zero spares does not mean Out. Other stock statuses remain manual.</p>
         </fieldset>
@@ -632,6 +643,9 @@
                 data-action="cancel-item-edit">
             Cancel
         </button>
+        <div class="item-delete-section">
+            <button type="button" class="danger-button" id="edit-delete-item" data-action="delete-item">Delete Item</button>
+        </div>
 
     </form>
 
@@ -757,11 +771,22 @@
               <option value="out">Out</option>
               <option value="unknown">? — Not checked</option>
           </select>
-          <label for="add-count">Amount on hand (optional)</label><input type="number" id="add-count" min="0" step="any" inputmode="decimal" placeholder="Not counted">
+          <label for="add-count">Amount on hand (optional)</label>
+          <div class="quantity-controls quantity-form-controls">
+              <button type="button" class="secondary-button" id="add-count-minus" aria-label="Decrease amount on hand" disabled>−</button>
+              <input type="number" class="quantity-form-value" id="add-count" min="0" step="any" inputmode="decimal" placeholder="0" aria-describedby="add-count-hint">
+              <button type="button" class="secondary-button" id="add-count-plus" aria-label="Increase amount on hand">+</button>
+          </div>
+          <p class="muted quantity-hint" id="add-count-hint">Blank = not counted.</p>
           <p class="muted">A total of 0 marks Out. Leave blank if you haven't counted.</p>
+          <label for="add-unit-picker">Unit of measurement</label>
+          <select id="add-unit-picker"><option value="">No unit selected</option></select>
+          <div id="add-unit-custom" hidden>
+              <label for="add-unit">Custom unit</label><input id="add-unit" placeholder="e.g. trays">
+          </div>
+          <p class="muted" id="add-unit-hint" hidden>Suggested from the item. Change it if needed.</p>
         </div>
-        <details class="compact-section"><summary>Quantity unit &amp; tracking options</summary>
-          <label for="add-unit">Unit</label><input id="add-unit" placeholder="e.g. bottles, boxes, rolls">
+        <details class="compact-section"><summary>Quantity tracking options</summary>
           <label for="add-count-kind">Count represents</label><select id="add-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
           <p class="muted">A total of 0 automatically marks this item Out. Zero spares does not mean Out. Other stock statuses remain manual.</p>
         </details>
@@ -1100,7 +1125,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.9</p>
+<p>Home Shopping — Version 0.6.10</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
