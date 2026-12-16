@@ -905,6 +905,37 @@
             <button type="button" class="secondary-button" data-screen="settings">Back to Settings</button>
         </section>
 
+        <section id="categories-screen" class="screen" hidden>
+            <h2>Manage Categories</h2>
+            <p class="muted" id="category-manager-summary"></p>
+            <form id="category-manager-add-form" class="card">
+                <label for="category-manager-new">New category</label>
+                <input id="category-manager-new" type="text" maxlength="80" required placeholder="e.g. Music Supplies">
+                <button type="submit" class="primary-button">+ Add category</button>
+            </form>
+            <section class="card">
+                <label for="category-manager-existing">Your categories</label>
+                <select id="category-manager-existing"><option value="">Choose a category…</option></select>
+                <div id="category-manager-edit" hidden>
+                    <p id="category-manager-count" class="muted"></p>
+                    <form id="category-manager-rename-form">
+                        <label for="category-manager-name">Category name</label>
+                        <input id="category-manager-name" type="text" maxlength="80" required>
+                        <button type="submit" class="secondary-button">Rename category</button>
+                    </form>
+                    <hr class="category-manager-rule">
+                    <label for="category-manager-target">Merge into another category</label>
+                    <select id="category-manager-target"><option value="">Choose destination…</option></select>
+                    <button type="button" id="category-manager-merge" class="secondary-button" disabled>Merge categories</button>
+                    <hr class="category-manager-rule">
+                    <button type="button" id="category-manager-delete" class="danger-button">Delete category</button>
+                    <p class="muted category-manager-delete-note">Items stay in your inventory as Uncategorized.</p>
+                </div>
+            </section>
+            <p id="category-manager-status" class="muted" role="status" aria-live="polite"></p>
+            <button type="button" class="secondary-button" data-screen="settings">Back to Settings</button>
+        </section>
+
         <!-- SETTINGS SCREEN -->
 
         <section id="settings-screen"
@@ -937,6 +968,11 @@
             <section class="card">
                 <h3>Store Aisles</h3>
                 <button type="button" class="secondary-button" data-screen="aisles">Manage store aisles</button>
+            </section>
+
+            <section class="card">
+                <h3>Categories</h3>
+                <button type="button" class="secondary-button" data-screen="categories">Manage categories</button>
             </section>
 
             <section class="card" id="cloud-sync-card">
@@ -1007,7 +1043,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.6</p>
+<p>Home Shopping — Version 0.6.7</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

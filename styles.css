@@ -1297,3 +1297,9 @@ body.barcode-live{overflow:hidden}
 .category-directory-filters select{width:100%;margin-bottom:.2rem}
 #add-category-custom,#edit-category-custom{margin-bottom:.4rem}
 @media(max-width:360px){.category-directory-filters{grid-template-columns:1fr}}
+
+/* Category manager follows the existing Settings cards and native controls. */
+.category-manager-rule{border:0;border-top:1px solid var(--border);margin:18px 0}
+.category-manager-delete-note{font-size:.85rem;margin:.5rem 0 0}
+#category-manager-rename-form{margin:0;padding:0;border:0;background:transparent}
+#category-manager-status:empty{display:none}

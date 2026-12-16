@@ -124,6 +124,7 @@ const DEFAULT_ITEM_CATEGORIES = [
 ];
 const UNCATEGORIZED = "Uncategorized";
 let savedItemCategories = [];
+let managedItemCategories = false;
 function cleanCategoryName(value){
     return typeof value==="string"?value.trim().replace(/\s+/g," "):"";
 }
@@ -132,19 +133,122 @@ function categoryKey(value){
 }
 function categoryLabel(item){
     const name=cleanCategoryName(item?.category)||UNCATEGORIZED;
-    return DEFAULT_ITEM_CATEGORIES.find(d=>categoryKey(d)===categoryKey(name))||savedItemCategories.find(d=>categoryKey(d)===categoryKey(name))||name;
+    return (!managedItemCategories&&DEFAULT_ITEM_CATEGORIES.find(d=>categoryKey(d)===categoryKey(name)))||savedItemCategories.find(d=>categoryKey(d)===categoryKey(name))||name;
 }
 function categoryChoiceValue(name){return "category:"+categoryKey(name);}
-function categoryDirectory(items=appItems,saved=savedItemCategories,includeDefaults=true){
-    const names=new Map();
+function categoryNamesFromRecord(items,record,includeDirectory=true){
+    const names=new Map(), managed=record?.managed===true&&Array.isArray(record.value);
     const insert=name=>{
         const label=cleanCategoryName(name)||UNCATEGORIZED,k=categoryKey(label);
         if(!names.has(k))names.set(k,label);
     };
-    if(includeDefaults)DEFAULT_ITEM_CATEGORIES.forEach(insert);
-    if(includeDefaults&&Array.isArray(saved))saved.filter(v=>typeof v==="string"&&v.trim()).forEach(insert);
-    items.forEach(item=>insert(categoryLabel(item)));
+    if(includeDirectory&&!managed)DEFAULT_ITEM_CATEGORIES.forEach(insert);
+    if(includeDirectory&&Array.isArray(record?.value))record.value.filter(v=>typeof v==="string"&&v.trim()).forEach(insert);
+    const preferred=new Map(names);
+    if(!includeDirectory){
+        if(!managed)DEFAULT_ITEM_CATEGORIES.forEach(n=>preferred.set(categoryKey(n),n));
+        if(Array.isArray(record?.value))record.value.forEach(n=>{if(typeof n==="string"&&n.trim()&&!preferred.has(categoryKey(n)))preferred.set(categoryKey(n),cleanCategoryName(n));});
+    }
+    items.forEach(item=>insert(preferred.get(categoryKey(item?.category))||item?.category));
     return [...names.values()].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"})||a.localeCompare(b));
+}
+function categoryDirectory(items=appItems,saved=savedItemCategories,includeDefaults=true){
+    return categoryNamesFromRecord(items,{value:saved,managed:managedItemCategories},includeDefaults);
+}
+function checkedCategoryName(raw){
+    const name=cleanCategoryName(raw);
+    if(!name||name.length>80)throw Error("Enter a category name (1–80 characters).");
+    if(categoryKey(name)===categoryKey(UNCATEGORIZED))throw Error("Uncategorized is reserved for unassigned items.");
+    return name;
+}
+// Pure plan from the latest records, also used inside the write transaction.
+function categoryManagementPlan(items,record,operation){
+    const names=categoryNamesFromRecord(items,record).filter(n=>categoryKey(n)!==categoryKey(UNCATEGORIZED));
+    const source=names.find(n=>categoryKey(n)===operation.source);
+    const kind=operation.kind;
+    if(!["add","rename","merge","delete"].includes(kind))throw Error("Unknown category action.");
+    if(kind!=="add"&&!source)throw Error("This category no longer exists. Choose another category.");
+    const affected=kind==="add"?[]:items.filter(item=>categoryKey(item.category)===categoryKey(source));
+    if(operation.expectedCount!==undefined&&affected.length!==operation.expectedCount)throw Error("The number of items changed. Review the category and try again.");
+    let destination;
+    if(kind==="add"||kind==="rename"){
+        destination=checkedCategoryName(operation.name);
+        if(names.some(n=>categoryKey(n)===categoryKey(destination)&&(kind==="add"||categoryKey(n)!==categoryKey(source))))throw Error("That category already exists. Use Merge to combine categories.");
+    }else if(kind==="merge"){
+        destination=names.find(n=>categoryKey(n)===operation.target);
+        if(!destination||categoryKey(destination)===categoryKey(source))throw Error("Choose a different existing category to merge into.");
+    }else destination=UNCATEGORIZED;
+    let next=kind==="add"?[...names,destination]:names.filter(n=>categoryKey(n)!==categoryKey(source));
+    if(kind==="rename")next.push(destination);
+    next.sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"})||a.localeCompare(b));
+    // No item deletion or other field updates. Keep the synthetic Uncategorized out of the directory.
+    return {names:next,items:affected.filter(item=>item.category!==destination).map(item=>({...item,category:destination})),affected:affected.length,source,destination};
+}
+function categoryManagerRows(){
+    const counts=new Map();
+    for(const item of appItems){const key=categoryKey(item.category);counts.set(key,(counts.get(key)||0)+1);}
+    return categoryDirectory().filter(n=>categoryKey(n)!==categoryKey(UNCATEGORIZED)).map(name=>({name,key:categoryKey(name),count:counts.get(categoryKey(name))||0}));
+}
+function categoryManagerCount(count){return count+" item"+(count===1?"":"s");}
+function renderCategoryManager(selected=""){
+    const rows=categoryManagerRows(),select=document.getElementById("category-manager-existing");
+    select.replaceChildren(new Option("Choose a category…",""));
+    for(const row of rows)select.add(new Option(row.name+" ("+categoryManagerCount(row.count)+")","category:"+row.key));
+    select.value=rows.some(row=>"category:"+row.key===selected)?selected:"";
+    document.getElementById("category-manager-summary").textContent=rows.length+" categories · "+categoryManagerCount(appItems.filter(i=>categoryKey(i.category)===categoryKey(UNCATEGORIZED)).length)+" uncategorized";
+    selectCategoryForManager();
+}
+function selectCategoryForManager(){
+    const selected=document.getElementById("category-manager-existing").value;
+    const rows=categoryManagerRows(),row=rows.find(r=>"category:"+r.key===selected);
+    const panel=document.getElementById("category-manager-edit"),target=document.getElementById("category-manager-target");
+    panel.hidden=!row;
+    document.getElementById("category-manager-name").value=row?.name||"";
+    document.getElementById("category-manager-count").textContent=row?categoryManagerCount(row.count)+" assigned":"";
+    target.replaceChildren(new Option("Choose destination…",""));
+    if(row)for(const other of rows.filter(r=>r.key!==row.key))target.add(new Option(other.name,"category:"+other.key));
+    document.getElementById("category-manager-merge").disabled=true;
+}
+function setupCategoryManager(){
+    const $=id=>document.getElementById(id),status=$("category-manager-status"),existing=$("category-manager-existing"),target=$("category-manager-target");
+    const add=$("category-manager-add-form"),rename=$("category-manager-rename-form"),merge=$("category-manager-merge"),remove=$("category-manager-delete");
+    let busy=false;
+    existing.addEventListener("change",()=>{selectCategoryForManager();status.textContent="";});
+    target.addEventListener("change",()=>{merge.disabled=busy||!target.value;});
+    async function apply(kind){
+        if(busy)return;
+        status.textContent="";status.className="muted";
+        const rows=categoryManagerRows(),row=rows.find(r=>"category:"+r.key===existing.value),dest=rows.find(r=>"category:"+r.key===target.value);
+        if(kind!=="add"&&!row)return;
+        const operation={kind,source:row?.key,expectedCount:kind==="add"?undefined:row.count,name:kind==="add"?$("category-manager-new").value:$("category-manager-name").value,target:dest?.key};
+        try{categoryManagementPlan(appItems,{value:savedItemCategories,managed:managedItemCategories},operation);}
+        catch(e){status.textContent=e.message;status.className="danger-text";return;}
+        if(kind==="merge"&&!confirm('Merge "'+row.name+'" into "'+dest.name+'"? '+categoryManagerCount(row.count)+' will move to the destination. No items will be deleted.'))return;
+        if(kind==="delete"&&!confirm('Delete "'+row.name+'"? '+categoryManagerCount(row.count)+' will become Uncategorized. No items will be deleted.'))return;
+        busy=true;
+        const controls=[...$("categories-screen").querySelectorAll("input,select,button")];
+        const disabled=controls.map(el=>el.disabled);controls.forEach(el=>el.disabled=true);
+        let result;
+        try{
+            result=await mutateItemCategories(operation);
+            await refreshApp();
+            // Update saved select state as well as the visible category directory.
+            if(kind==="add")$("category-manager-new").value="";
+            status.textContent=kind==="delete"?'Category deleted. '+categoryManagerCount(result.affected)+' moved to Uncategorized.':kind==="merge"?'Categories merged. '+categoryManagerCount(result.affected)+' moved.':kind==="rename"?'Category renamed. '+categoryManagerCount(result.affected)+' updated.':'Category added.';
+        }catch(e){
+            console.error(e);
+            status.textContent=result?"Category saved. Reopen the app to refresh the display.":e.message||"Unable to save category. Try again.";
+            status.className="danger-text";
+            if(!result){try{await refreshApp();}catch(err){console.error(err);}}
+        }finally{
+            busy=false;controls.forEach((el,i)=>el.disabled=disabled[i]);
+            renderCategoryManager(result&&kind!=="delete"?categoryChoiceValue(result.destination):result?"":existing.value);
+        }
+    }
+    add.addEventListener("submit",e=>{e.preventDefault();apply("add");});
+    rename.addEventListener("submit",e=>{e.preventDefault();apply("rename");});
+    merge.addEventListener("click",()=>apply("merge"));
+    remove.addEventListener("click",()=>apply("delete"));
 }
 function sortItemsByCategory(items){
     return [...items].sort((a,b)=>categoryKey(a.category).localeCompare(categoryKey(b.category))||a.name.localeCompare(b.name));
@@ -153,7 +257,7 @@ function renderCategoryFilter(id){
     const select=document.getElementById(id);
     if(!select)return "all";
     const previous=select.value;
-    const labels=categoryDirectory(appItems,[],false);
+    const labels=categoryDirectory(appItems,savedItemCategories,false);
     select.innerHTML='<option value="all">All categories</option>'+labels.map(name=>'<option value="'+escapeHTML(categoryChoiceValue(name))+'">'+escapeHTML(name)+'</option>').join("");
     select.value=labels.some(name=>categoryChoiceValue(name)===previous)?previous:"all";
     return select.value;
@@ -172,9 +276,12 @@ function populateCategoryPicker(prefix,reset=false){
     if(!picker||!input||!custom)return;
     const pending=!reset&&picker.value==="__new__";
     const labels=categoryDirectory();
-    const current=cleanCategoryName(input.value);
+    let current=cleanCategoryName(input.value);
     const recognized=labels.some(n=>categoryKey(n)===categoryKey(current));
-    if(current&&!recognized&&!pending)labels.push(current);
+    if(current&&!recognized&&!pending){
+        if(managedItemCategories){input.value="";current="";}
+        else labels.push(current);
+    }
     labels.sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:"base"}));
     picker.innerHTML='<option value="">'+(prefix==="add"?"Uncategorized / keep existing":"Uncategorized")+'</option>'+labels.filter(n=>categoryKey(n)!==categoryKey(UNCATEGORIZED)).map(name=>'<option value="'+escapeHTML(categoryChoiceValue(name))+'">'+escapeHTML(name)+'</option>').join("")+'<option value="__new__">+ Create a category</option>';
     picker.value=pending?"__new__":current&&categoryKey(current)!==categoryKey(UNCATEGORIZED)?categoryChoiceValue(current):"";
@@ -191,7 +298,7 @@ function categoryFormValue(prefix){
     const input=document.getElementById(prefix+"-item-category"),picker=document.getElementById(prefix+"-category-picker");
     const value=cleanCategoryName(input.value);
     if(picker?.value==="__new__"){
-        if(!value||value.length>80)throw Error("Enter a category name (1–80 characters).");
+        checkedCategoryName(value);
         return categoryDirectory().find(name=>categoryKey(name)===categoryKey(value))||value;
     }
     // Retain the exact saved spelling if an existing category wasn't changed.
@@ -199,7 +306,7 @@ function categoryFormValue(prefix){
 }
 function customCategoryToRemember(value){
     const name=cleanCategoryName(value);
-    if(!name||categoryKey(name)===categoryKey(UNCATEGORIZED)||DEFAULT_ITEM_CATEGORIES.some(d=>categoryKey(d)===categoryKey(name)))return "";
+    if(!name||categoryKey(name)===categoryKey(UNCATEGORIZED)||(!managedItemCategories&&DEFAULT_ITEM_CATEGORIES.some(d=>categoryKey(d)===categoryKey(name))))return "";
     return name;
 }
 function setupCategoryControls(){
@@ -237,8 +344,10 @@ async function refreshData() {
     appStore = await getRecord("stores", storeId);
     appBagCapacity = bagCapacity(await getSetting("shoppingBagCapacity"));
     appBagBuffer = bagBuffer(await getSetting("shoppingBagBuffer"));
-    const categories=await getSetting("itemCategories");
+    const categoryRecord=await getRecord("settings","itemCategories");
+    const categories=categoryRecord?.value;
     savedItemCategories=Array.isArray(categories)?categories.filter(value=>typeof value==="string"):[];
+    managedItemCategories=categoryRecord?.managed===true&&Array.isArray(categories);
 
 }
 
@@ -335,6 +444,7 @@ function showScreen(name) {
     activeScreen = name;
     document.body.classList.toggle("recipe-share-view",name==="recipe-share");
     if (name === "aisles") renderAisleManager();
+    if (name === "categories") {renderCategoryManager();document.getElementById("category-manager-status").textContent="";}
     if (name === "home") renderHome();
     else if (name === "inventory") renderInventory();
     else if (name === "recipes") renderRecipes();
@@ -3081,6 +3191,7 @@ async function initializeApp() {
         setupAisleDirectory();
         setupShoppingTrip();
         setupCategoryControls();
+        setupCategoryManager();
 
         updateConnectionStatus();
 

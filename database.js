@@ -242,6 +242,30 @@ function saveRecord(storeName, record, options={}) {
     });
 }
 
+// Changes to the directory and affected items share one atomic read-write lock.
+function mutateItemCategories(operation){
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","settings"],"readwrite");
+        const items=tx.objectStore("items"),settings=tx.objectStore("settings");
+        const itemsReq=items.getAll(),recordReq=settings.get("itemCategories");
+        let loaded=0,result,failure;
+        const apply=()=>{
+            if(++loaded!==2)return;
+            try{
+                const record=recordReq.result;
+                result=categoryManagementPlan(itemsReq.result,record,operation);
+                const stamp=new Date().toISOString();
+                for(const item of result.items)items.put({...item,updatedAt:stamp});
+                settings.put({...record,id:"itemCategories",value:result.names,managed:true,updatedAt:stamp});
+            }catch(e){failure=e;tx.abort();}
+        };
+        itemsReq.onsuccess=apply;recordReq.onsuccess=apply;
+        tx.oncomplete=()=>{window.cloudLocalChanged?.();resolve(result);};
+        tx.onerror=()=>reject(failure||tx.error);
+        tx.onabort=()=>reject(failure||tx.error);
+    });
+}
+
 // Confirm a barcode against the latest committed item, without overwriting stock,
 // shopping information, or other fields edited while the lookup was in flight.
 function linkProductBarcode(id,raw){
