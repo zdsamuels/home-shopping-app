@@ -167,40 +167,92 @@ function getRecord(storeName, id) {
 // SAVE OR UPDATE RECORD
 // ========================================
 
+// A zero total count is definitive; blank counts and spare counts are not.
+function hasZeroTotal(item) {
+    return !!item && item.trackInventory !== false &&
+        item.quantityTracking?.kind !== "spare" &&
+        item.quantityTracking?.count === 0;
+}
+function zeroStockPatch(item, existing, stamp) {
+    if (!hasZeroTotal(item) || existing?.status === "out") return null;
+    return {...existing, id:existing?.id || item.id, itemId:item.id,
+        status:"out", lastChecked:stamp, updatedAt:stamp};
+}
 function saveRecord(storeName, record) {
-
     return new Promise((resolve, reject) => {
-
-        const updatedRecord = {
-            ...record,
-            id: record.id || createId(),
-            updatedAt: new Date().toISOString()
-        };
-
-        const transaction = db.transaction(
-            storeName,
-            "readwrite"
-        );
-
-        const store = transaction.objectStore(storeName);
-
-        store.put(updatedRecord);
-
-        transaction.oncomplete = () => {
+        const stamp = new Date().toISOString();
+        const updatedRecord = {...record, id:record.id || createId(), updatedAt:stamp};
+        const zeroItem=storeName==="items" && hasZeroTotal(updatedRecord);
+        const inventoryWrite=storeName==="inventory";
+        const transaction=db.transaction(zeroItem||inventoryWrite?["items","inventory"]:storeName,"readwrite");
+        const store=transaction.objectStore(storeName);
+        let failure;
+        // Save a zero total and its Out status in the same transaction.
+        // A later status edit must also respect the current quantity.
+        function putItem(){
+            if(zeroItem){
+            const inventory=transaction.objectStore("inventory");
+            const req=inventory.getAll();
+            req.onsuccess=()=>{
+                const previous=req.result.find(i=>i.itemId===updatedRecord.id);
+                const patch=zeroStockPatch(updatedRecord,previous,stamp);
+                if(patch)inventory.put(patch);
+                store.put(updatedRecord);
+            };
+            }else store.put(updatedRecord);
+        }
+        if(storeName==="items"&&Array.isArray(updatedRecord.barcodes)&&updatedRecord.barcodes.length){
+            // The same read-write lock covers duplicate detection and the item write.
+            const req=store.getAll();
+            req.onsuccess=()=>{
+                try{assertBarcodeOwnership(updatedRecord,req.result);putItem();}
+                catch(e){failure=e;transaction.abort();}
+            };
+        }else if(zeroItem)putItem();
+        else if(inventoryWrite){
+            const req=transaction.objectStore("items").get(updatedRecord.itemId);
+            req.onsuccess=()=>{
+                if(hasZeroTotal(req.result))updatedRecord.status="out";
+                store.put(updatedRecord);
+            };
+        }else store.put(updatedRecord);
+        transaction.oncomplete=()=>{
             window.cloudLocalChanged?.();
             resolve(updatedRecord);
         };
-
-        transaction.onerror = () => {
-            reject(transaction.error);
-        };
-
-        transaction.onabort = () => {
-            reject(transaction.error);
-        };
-
+        transaction.onerror=()=>reject(transaction.error);
+        transaction.onabort=()=>reject(failure||transaction.error);
     });
+}
 
+// Atomic quantity buttons: concurrent taps read the latest committed count.
+function changeTrackedQuantity(id,delta){
+    if(![1,-1].includes(delta))return Promise.resolve(null);
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(["items","inventory"],"readwrite");
+        const items=tx.objectStore("items"),inventory=tx.objectStore("inventory");
+        let result=null;
+        const request=items.get(id);
+        request.onsuccess=()=>{
+            const item=request.result,q=item?.quantityTracking;
+            if(!q||typeof q.count!=="number"||!Number.isFinite(q.count)||q.count<0)return;
+            const count=Math.max(0,Math.round((q.count+delta)*1e8)/1e8);
+            if(count===q.count)return;
+            const stamp=new Date().toISOString();
+            result={...item,quantityTracking:{...q,count},updatedAt:stamp};
+            items.put(result);
+            if(hasZeroTotal(result)){
+                const stock=inventory.getAll();
+                stock.onsuccess=()=>{
+                    const patch=zeroStockPatch(result,stock.result.find(row=>row.itemId===id),stamp);
+                    if(patch)inventory.put(patch);
+                };
+            }
+        };
+        tx.oncomplete=()=>{if(result)window.cloudLocalChanged?.();resolve(result);};
+        tx.onerror=()=>reject(tx.error);
+        tx.onabort=()=>reject(tx.error);
+    });
 }
 
 

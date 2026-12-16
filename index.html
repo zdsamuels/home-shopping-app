@@ -168,6 +168,7 @@
                  hidden>
 
             <h2>Shopping List</h2>
+            <button type="button" class="secondary-button barcode-open" data-open-barcode>Scan barcode</button>
 
             <p id="shopping-store-name">
                 My Store
@@ -216,6 +217,34 @@
             </form>
         </section>
 
+        <!-- BARCODE SCANNER -->
+        <section id="barcode-screen" class="screen" hidden>
+            <h2>Scan Barcode</h2>
+            <button type="button" class="primary-button" id="barcode-camera-start">Start camera</button>
+            <div id="barcode-camera-area" hidden>
+                <div class="barcode-camera-preview">
+                    <video id="barcode-video" playsinline muted autoplay></video>
+                    <div class="barcode-guide" aria-hidden="true"></div>
+                </div>
+                <button type="button" class="secondary-button" id="barcode-camera-stop">Stop camera</button>
+            </div>
+            <form id="barcode-lookup-form">
+                <label for="barcode-number">Or enter barcode digits</label>
+                <input id="barcode-number" type="text" inputmode="numeric" autocomplete="off" maxlength="32" placeholder="All digits, including leading zeros" required>
+                <details class="compact-section"><summary>Barcode format</summary>
+                    <label for="barcode-format">Format (UPC-E is the compressed 8-digit UPC)</label>
+                    <select id="barcode-format">
+                        <option value="auto">Auto — UPC-A, EAN-8, EAN-13, GTIN-14</option>
+                        <option value="upc_e">UPC-E (8 digits)</option>
+                    </select>
+                </details>
+                <button type="submit" class="secondary-button">Find item</button>
+            </form>
+            <p id="barcode-message" role="status" aria-live="polite" class="muted"></p>
+            <div id="barcode-result" class="card" hidden></div>
+            <button type="button" class="secondary-button" id="barcode-back">Back</button>
+        </section>
+
         <!-- INVENTORY SCREEN -->
 
         <section id="inventory-screen"
@@ -223,6 +252,7 @@
                  hidden>
 
             <h2>My Inventory</h2>
+            <button type="button" class="secondary-button barcode-open" data-open-barcode>Scan barcode</button>
 
             <label for="inventory-search">
                 Find an item
@@ -333,6 +363,7 @@
                  hidden>
 
             <h2>All Items</h2>
+            <button type="button" class="secondary-button barcode-open" data-open-barcode>Scan barcode</button>
 
             <label for="item-search">
                 Find an item
@@ -374,6 +405,7 @@
       </details>
     </details>
     <label for="import-title">Recipe name</label><input id="import-title" required maxlength="200">
+    <label for="import-servings">Original servings (optional)</label><input id="import-servings" type="number" min="1" max="1000" step="1" inputmode="numeric">
     <label for="import-source">Original recipe link (optional)</label><input id="import-source" type="url" placeholder="https://...">
     <label for="import-ingredients">Ingredients (one per line)</label><textarea id="import-ingredients" rows="7" required maxlength="20000" placeholder="2 cups pasta sauce&#10;1 box spaghetti"></textarea>
     <label for="import-instructions">Original instructions</label><textarea id="import-instructions" rows="7" maxlength="50000"></textarea>
@@ -385,7 +417,8 @@
     <p class="muted">Tap an ingredient to review its match, create items, or edit details. Repeated ingredients share the same inventory match, with separate amounts. Link the first OR choice to enable its alternatives.</p>
     <p id="import-review-summary" class="muted" role="status" aria-live="polite"></p>
     <div id="import-review-rows"></div>
-    <details class="compact-section"><summary>Original instructions</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
+    <details class="compact-section"><summary>Instructions (review)</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
+    <details class="compact-section" id="import-raw-instructions-panel" hidden><summary>Original pasted instructions</summary><p id="import-raw-instructions-preview" class="recipe-text"></p></details>
     <div id="import-step-review"></div>
     <p id="import-message" role="status" aria-live="polite"></p>
     <button type="submit" class="primary-button">Save Imported Recipe</button>
@@ -398,7 +431,7 @@
   <h2 id="recipe-editor-title">Edit Recipe</h2>
   <form id="recipe-editor-form">
     <label for="recipe-name">Recipe name</label><input id="recipe-name" required>
-    <label for="recipe-servings">Servings (optional)</label><input id="recipe-servings" type="number" min="1" step="1">
+    <label for="recipe-servings">Servings (optional)</label><input id="recipe-servings" type="number" min="1" max="1000" step="1">
     <h3>Ingredients</h3><p class="muted">Choose one for alternatives, or include all for ingredients that go together.</p>
     <button type="button" class="secondary-button" id="recipe-reorder-toggle" aria-pressed="false" hidden>Reorder groups</button>
     <p id="recipe-reorder-status" class="muted" role="status" aria-live="polite"></p>
@@ -433,7 +466,13 @@
                id="edit-item-name"
                required>
 
-        <label for="edit-item-category">
+        <details class="compact-section" id="edit-barcode-panel">
+    <summary>Product barcodes (optional)</summary>
+    <label for="edit-barcodes">Linked UPC / EAN codes (one per line)</label>
+    <textarea id="edit-barcodes" rows="2" maxlength="1600" placeholder="Enter the complete digits"></textarea>
+    <p class="muted">Multiple package barcodes can point to this item. For UPC-E, use Scan barcode and choose UPC-E.</p>
+</details>
+<label for="edit-item-category">
             Category
         </label>
 
@@ -510,7 +549,7 @@
           <label for="edit-count">Amount on hand (blank = not tracked)</label><input type="number" id="edit-count" min="0" step="any" inputmode="decimal">
           <label for="edit-unit">Unit</label><input id="edit-unit" placeholder="e.g. bottles, boxes, rolls">
           <label for="edit-count-kind">Count represents</label><select id="edit-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
-          <p class="muted">Quantity is independent of inventory status. Update counts manually after shopping or cooking.</p>
+          <p class="muted">A total of 0 automatically marks this item Out. Zero spares does not mean Out. Other stock statuses remain manual.</p>
         </fieldset>
         <fieldset class="item-extras">
           <legend>Cooking information (optional)</legend>
@@ -548,6 +587,7 @@
                  hidden>
 
             <h2>Quick Add</h2>
+            <button type="button" class="secondary-button barcode-open" data-open-barcode>Scan barcode</button>
             <button type="button" class="secondary-button" data-action="add-leftover">+ Add Leftovers</button>
 
             <form id="add-item-form">
@@ -561,6 +601,12 @@
                        required
                        placeholder="e.g. Eggs">
 
+<details class="compact-section" id="add-barcode-panel">
+    <summary>Product barcodes (optional)</summary>
+    <label for="add-barcodes">Linked UPC / EAN codes (one per line)</label>
+    <textarea id="add-barcodes" rows="2" maxlength="1600" placeholder="Enter the complete digits"></textarea>
+    <p class="muted">Multiple package barcodes can point to this item. For UPC-E, use Scan barcode and choose UPC-E.</p>
+</details>
 <label for="add-item-category">
     Category (optional)
 </label>
@@ -648,7 +694,7 @@
           <label for="add-count">Amount on hand (blank = not tracked)</label><input type="number" id="add-count" min="0" step="any" inputmode="decimal">
           <label for="add-unit">Unit</label><input id="add-unit" placeholder="e.g. bottles, boxes, rolls">
           <label for="add-count-kind">Count represents</label><select id="add-count-kind"><option value="total">Total on hand</option><option value="spare">Spare / unopened only</option></select>
-          <p class="muted">Quantity is independent of inventory status. Update counts manually after shopping or cooking.</p>
+          <p class="muted">A total of 0 automatically marks this item Out. Zero spares does not mean Out. Other stock statuses remain manual.</p>
         </details>
         <details class="compact-section"><summary>Cooking information (optional)</summary>
           <div id="quick-cooking-methods"></div>
@@ -925,7 +971,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.5.9</p>
+<p>Home Shopping — Version 0.6.3</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
@@ -991,6 +1037,7 @@
     <script src="recipes.js" defer></script>
     <script src="cooking.js" defer></script>
     <script src="sync.js" defer></script>
+    <script src="barcode.js" defer></script>
 
 </body>
 

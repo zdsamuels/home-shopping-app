@@ -72,9 +72,11 @@ function statusLabel(status) {
 
 function inventoryFor(itemId) {
 
-    return appInventory.find(
-        record => record.itemId === itemId
-    );
+    const record=appInventory.find(record=>record.itemId===itemId);
+    // Also show legacy or synced zero counts as Out without a bulk migration.
+    return hasZeroTotal(itemFor(itemId)) && record?.status!=="out"
+        ? {...record,id:record?.id||itemId,itemId,status:"out"}
+        : record;
 
 }
 
@@ -224,6 +226,7 @@ function showScreen(name) {
 
     if (!destination) return;
 
+    window.barcodeScreenChanged?.(name);
     activeScreen = name;
     document.body.classList.toggle("recipe-share-view",name==="recipe-share");
     if (name === "aisles") renderAisleManager();
@@ -968,6 +971,7 @@ const items = getFilteredInventoryItems();
                             data-action="inventory-status"
                             data-id="${escapeHTML(item.id)}"
                             data-status="${value}"
+                            ${hasZeroTotal(item)&&value!=="out"?'disabled title="Increase total quantity before changing status"':""}
                             aria-pressed="${status === value}"
                             aria-label="${escapeHTML(item.name)}:
                                 ${statusLabel(value)}">
@@ -1452,7 +1456,7 @@ function openCheckoutReview(){
         return '<div class="checkout-row"><strong>'+escapeHTML(row.name)+'</strong>'+
             '<label class="checkout-quantity-label" for="purchase-qty-'+i+'">Purchased quantity<input id="purchase-qty-'+i+'" type="number" min="0.000001" max="10000" step="any" inputmode="decimal" required value="'+escapeHTML(row.planned)+'"></label>'+
             (row.trackInventory?'<details class="compact-section checkout-extra"><summary>Inventory / dates (optional)</summary>'+
-            (count?'<p class="muted">'+escapeHTML(current)+'</p><label for="purchase-count-'+i+'">'+escapeHTML(countLabel)+'</label><input id="purchase-count-'+i+'" type="number" min="0" step="any" inputmode="decimal" placeholder="Leave unchanged">':'')+
+            (count?'<p class="muted">'+escapeHTML(current)+ (count.kind!=="spare"&&count.count===0?' · Enter the new count to mark stock available.':'')+'</p><label for="purchase-count-'+i+'">'+escapeHTML(countLabel)+'</label><input id="purchase-count-'+i+'" type="number" min="0" step="any" inputmode="decimal" placeholder="Leave unchanged">':'')+
             '<label for="purchase-date-'+i+'">Package date or personal use-by date</label><input id="purchase-date-'+i+'" type="date">'+
             (inv&&inv.status!=="out"?'<p class="muted">If older stock may remain, the earliest recorded date is kept and flagged for review.</p>':'')+
             '</details>':'<p class="muted">Inventory is not tracked for this item.</p>')+'</div>';
@@ -1510,7 +1514,8 @@ function checkoutWrites(review,shopping,items,inventory,today,stamp){
         }
         if(row.trackInventory){
             const previous=byInventory.get(item.id);
-            writes.inventory.push({...previous,id:previous?.id||item.id,itemId:item.id,status:"good",
+            const nextItem=row.newCount===null?item:{...item,quantityTracking:{...item.quantityTracking,count:row.newCount}};
+            writes.inventory.push({...previous,id:previous?.id||item.id,itemId:item.id,status:hasZeroTotal(nextItem)?"out":"good",
                 ...checkoutFreshnessPatch(item,previous,today,row.date),lastChecked:stamp,updatedAt:stamp});
         }
         writes.purchaseHistory.push({id:createId(),itemId:item.id,name:item.name,storeId:review.storeId,
@@ -2199,6 +2204,10 @@ async function editItem(itemId, freshnessOnly=false) {
 
     document.getElementById("edit-item-category")
         .value = item.category || "";
+    if(typeof barcodeEditorValue==="function"){
+        document.getElementById("edit-barcodes").value=barcodeEditorValue(item);
+        document.getElementById("edit-barcode-panel").open=false;
+    }
 
     storageSelect.value = item.storage || "";
 
@@ -2221,6 +2230,10 @@ async function editItem(itemId, freshnessOnly=false) {
     document.getElementById("edit-bag-size").value=bagSizeSetting(item);
     document.getElementById("edit-shopping-options").open=false;
     populateItemExtras(item);
+    const statusControl=document.getElementById("edit-item-status");
+    statusControl.disabled=false;
+    delete statusControl.dataset.beforeZero;
+    syncEditQuantityStatus();
     populateFreshnessEditor(item,inventoryFor(item.id));
     if(freshnessOnly)document.getElementById("edit-freshness").open=true;
     renderAisleChoices(true);
@@ -2234,6 +2247,20 @@ async function editItem(itemId, freshnessOnly=false) {
 // QUICK ADD
 // ========================================
 
+function syncEditQuantityStatus(){
+    const count=document.getElementById("edit-count").value;
+    const kind=document.getElementById("edit-count-kind").value;
+    const status=document.getElementById("edit-item-status");
+    const zero=count!==""&&Number(count)===0&&kind!=="spare";
+    if(zero){
+        if(!status.disabled)status.dataset.beforeZero=status.value;
+        status.value="out";status.disabled=true;
+    }else if(status.disabled){
+        status.disabled=false;
+        status.value=status.dataset.beforeZero||"out";
+        delete status.dataset.beforeZero;
+    }
+}
 async function handleEditItem(event) {
 
     event.preventDefault();
@@ -2286,6 +2313,15 @@ async function handleEditItem(event) {
 
     const extras = readItemExtras();
     if (!extras) return;
+    let barcodePatch={};
+    if(typeof readBarcodeEditor==="function"){
+        try{
+            const barcodes=readBarcodeEditor("edit");
+            const oldCodes=itemProductBarcodes(item);
+            if(barcodes.length||oldCodes.length)barcodePatch={barcodes};
+            if(barcodes.length)assertBarcodeOwnership({id:itemId,barcodes},await getAllRecords("items"));
+        }catch(e){document.getElementById("edit-barcode-panel").open=true;alert(e.message);return;}
+    }
     let fresh;
     const previousInventory=await getItemInventory(itemId);
     try{
@@ -2343,6 +2379,7 @@ async function handleEditItem(event) {
         category: category,
         storage: storage,
         ...extras,
+        ...barcodePatch,
         ...fresh.itemPatch,
         shoppingBagSize: BAG_SIZES.includes(document.getElementById("edit-bag-size").value)?document.getElementById("edit-bag-size").value:"auto",
         storeLocations: storeLocations
@@ -2352,7 +2389,7 @@ async function handleEditItem(event) {
     // SAVE INVENTORY STATUS
 
     const previousStatus =
-        inventoryFor(itemId)?.status || "unknown";
+        previousInventory?.status || "unknown";
 
     if (status !== previousStatus || Object.keys(fresh.inventoryPatch).length) {
         const current=await getItemInventory(itemId);
@@ -2419,6 +2456,13 @@ async function handleQuickAdd(event) {
     const extras = readItemExtras('add');
     if (!extras) return;
     const existing = await findItemByName(name);
+    let newBarcodes=[];
+    if(typeof readBarcodeEditor==="function"){
+        try{
+            newBarcodes=readBarcodeEditor("add");
+            if(newBarcodes.length)assertBarcodeOwnership({id:existing?.id,barcodes:newBarcodes},await getAllRecords("items"));
+        }catch(e){document.getElementById("add-barcode-panel").open=true;alert(e.message);return;}
+    }
     const priorInventory=existing?await getItemInventory(existing.id):null;
     let fresh;
     try{fresh=freshnessFormPatch(freshnessFormValues("add"),{item:existing||{},inventory:priorInventory||{},quick:true,includeDates:destination==="inventory"});}
@@ -2426,11 +2470,15 @@ async function handleQuickAdd(event) {
     if(existing&&destination==="inventory"&&Object.keys(fresh.inventoryPatch).length&&priorInventory?.status!=="out"&&priorInventory&&!confirm("Add these dates to the current stock? The earlier known dates will be retained until you review the item."))return;
     // Blank optional fields must not erase an existing item's saved details.
     const extraPatch = {...fresh.itemPatch};
+    if(newBarcodes.length){
+        const oldCodes=itemProductBarcodes(existing);
+        if(newBarcodes.some(code=>!oldCodes.some(old=>barcodeKey(old)===barcodeKey(code))))extraPatch.barcodes=mergeProductBarcodes(oldCodes,newBarcodes);
+    }
     const bagSize=document.getElementById("add-bag-size").value;
     if(BAG_SIZES.includes(bagSize)&&bagSize!=="auto")extraPatch.shoppingBagSize=bagSize;
     if (extras.quantityTracking.count !== null || extras.quantityTracking.unit) extraPatch.quantityTracking = extras.quantityTracking;
     if (extras.cookingMethods.length) extraPatch.cookingMethods = extras.cookingMethods;
-    if (existing && Object.keys(extraPatch).length && !confirm('This item already exists. Update its entered quantity, freshness guidance, shopping options or cooking information?')) return;
+    if (existing && Object.keys(extraPatch).length && !confirm('This item already exists. Update its entered quantity, freshness guidance, shopping options, barcode links or cooking information?')) return;
 
     if (storage) {
 
@@ -2980,7 +3028,7 @@ document.getElementById("add-item-form")
 
             console.error(error);
 
-            alert("Unable to save the item.");
+            alert(error?.message || "Unable to save the item.");
 
         } finally { buttons.forEach(b=>b.disabled=false); }
 
@@ -3001,7 +3049,7 @@ document.getElementById("edit-item-form")
 
             console.error(error);
 
-            alert("Unable to save changes.");
+            alert(error?.message || "Unable to save changes.");
 
         } finally { buttons.forEach(b=>b.disabled=false); }
 
@@ -3173,6 +3221,8 @@ if ("serviceWorker" in navigator) {
 // ========================================
 
 document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("edit-count").addEventListener("input",syncEditQuantityStatus);
+    document.getElementById("edit-count-kind").addEventListener("change",syncEditQuantityStatus);
 
     const exportButton =
         document.getElementById("export-backup");
