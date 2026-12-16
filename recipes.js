@@ -336,6 +336,9 @@ function openRecipeEditor(id) {
     deleteButton.dataset.id = editingRecipe?.id || '';
     field('recipe-editor-title').textContent = id ? 'Edit Recipe' : 'New Recipe';
     for (const [key,value] of Object.entries({'recipe-name':recipe.name,'recipe-description':recipe.description,'recipe-servings':recipe.servings,'recipe-source':recipe.sourceUrl,'recipe-instructions':asLines(recipe.instructions),'recipe-equipment':asLines(recipe.equipment),'recipe-notes':recipe.notes})) field(key).value = value ?? '';
+    const stepContainer=field('recipe-step-review');stepContainer.replaceChildren();stepContainer._stepSource=null;
+    const savedSteps=validInstructionPlan(recipe);
+    if(savedSteps)renderInstructionReview(stepContainer,asLines(recipe.instructions),savedSteps);
     setGroupReordering(false);field('recipe-editor-ingredients').replaceChildren(); recipeGroupMetadata = new WeakMap();refreshReorderControls();
     field('recipe-editor-form').querySelectorAll('details').forEach(d=>d.open=false);
     recipeEditorSections(recipe.ingredients).forEach(section=>appendIngredientGroup(section.ingredient||{},false,section));
@@ -351,7 +354,9 @@ async function saveRecipeEditor(event) {
     }
     const previous = editingRecipe || {};
     const unchangedLines = (key,id) => field(id).value === asLines(previous[key]) ? previous[key] ?? [] : lines(field(id).value);
-    await saveRecord('recipes',{...previous,name,description:field('recipe-description').value.trim(),servings:field('recipe-servings').value ? Number(field('recipe-servings').value) : null,sourceUrl:field('recipe-source').value.trim(),ingredients,instructions:unchangedLines('instructions','recipe-instructions'),equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
+    const instructions=field('recipe-instructions').value===asLines(previous.instructions)?previous.instructions??[]:field('recipe-instructions').value.split('\n');
+    const instructionPlan=readInstructionReview(field('recipe-step-review'),asLines(instructions));
+    await saveRecord('recipes',{...previous,instructionPlan,name,description:field('recipe-description').value.trim(),servings:field('recipe-servings').value ? Number(field('recipe-servings').value) : null,sourceUrl:field('recipe-source').value.trim(),ingredients,instructions,equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
     await refreshApp(); if (!window.returnToKitchen?.()) showScreen('recipes');
 }
 async function removeRecipe(id) {
@@ -451,6 +456,11 @@ function setupRecipeEditor() {
     field('add-cooking-method').addEventListener('click',()=>appendCookingMethod());
     setupItemRecipeWorkflow();
     setupRecipeImport();
+    field('recipe-analyze-steps').addEventListener('click',()=>renderInstructionReview(field('recipe-step-review'),field('recipe-instructions').value));
+    field('recipe-instructions').addEventListener('input',()=>{
+        const panel=field('recipe-step-review');
+        if(panel._stepSource!==null&&panel._stepSource!==field('recipe-instructions').value){panel.replaceChildren();panel._stepSource=null;const p=document.createElement('p');p.className='muted';p.textContent='Instructions changed. Review again before saving suggested timers.';panel.append(p);}
+    });
     field('recipe-editor-form').addEventListener('submit',async event=>{
         event.preventDefault(); const button=event.target.querySelector('button[type=submit]'); if(button.disabled)return; button.disabled=true;
         try {await saveRecipeEditor(event);} catch(error){console.error(error);alert('Unable to save recipe.');} finally{button.disabled=false;}
@@ -624,7 +634,7 @@ function buildImportedRecipe(draft,choices,currentItems,makeId=createId,now=new 
         return [{itemId:item?.id||null,alternativeItemIds:alternative?[alternative.id]:[],name:item?.name||cleanedName,importLabel:cleanedName,quantity:choice.quantity??line.quantity??'',importedLine:line.original,importSection:line.section||'',importPreparation:choice.preparation??line.preparation??'',optional:false,untimed:true,cookMinutes:null,prepMinutes:null,restMinutes:null}];
     });
     if(!ingredients.length)throw Error('Keep at least one ingredient.');
-    return {recipe:{id:makeId(),importedIngredientText:draft.rawIngredients??draft.rows.map(row=>row.original).join('\n'),name:draft.name,description:'',servings:null,sourceUrl:draft.source,ingredients,instructions:draft.instructions.split(/\r?\n/),equipment:[],notes:'',draft:false,createdAt:now,updatedAt:now},items:created,inventory:created.map(item=>({id:item.id,itemId:item.id,status:'unknown',updatedAt:now}))};
+    return {recipe:{id:makeId(),importedIngredientText:draft.rawIngredients??draft.rows.map(row=>row.original).join('\n'),name:draft.name,instructionPlan:draft.instructionPlan||null,description:'',servings:null,sourceUrl:draft.source,ingredients,instructions:draft.instructions.split(/\r?\n/),equipment:[],notes:'',draft:false,createdAt:now,updatedAt:now},items:created,inventory:created.map(item=>({id:item.id,itemId:item.id,status:'unknown',updatedAt:now}))};
 }
 function saveImportedRecipe(draft,choices){
     // One IndexedDB transaction: abort rolls back recipe AND every new item.
@@ -648,7 +658,7 @@ function saveImportedRecipe(draft,choices){
 let importDraft=null,importSaving=false;
 function importShowPaste(){field('recipe-import-paste').hidden=false;field('recipe-import-review').hidden=true;window.scrollTo(0,0);}
 function resetRecipeImport(){
-    importDraft=null;field('recipe-import-paste').reset();field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
+    importDraft=null;field('import-step-review').replaceChildren();field('import-step-review')._stepSource=null;field('recipe-import-paste').reset();field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
 }
 function setupRecipeImport(){
     const paste=field('recipe-import-paste'),review=field('recipe-import-review'),container=field('import-review-rows');
@@ -747,7 +757,7 @@ function setupRecipeImport(){
             }
             field('import-review-title').textContent=name+' · '+importDraft.rows.length+' ingredient lines';
             field('import-instructions-preview').textContent=importDraft.instructions||'No instructions pasted.';
-            field('import-message').textContent='';paste.hidden=true;review.hidden=false;window.scrollTo(0,0);
+            renderInstructionReview(field('import-step-review'),importDraft.instructions);field('import-message').textContent='';paste.hidden=true;review.hidden=false;window.scrollTo(0,0);
         }catch(e){alert(e.message);}
     });
     review.addEventListener('submit',async event=>{
@@ -758,6 +768,7 @@ function setupRecipeImport(){
             const fields={quantity:row.querySelector('.import-quantity').value.trim(),preparation:row.querySelector('.import-preparation').value.trim(),displayName:row.querySelector('.import-display-name').value.trim(),alternativeChoice:second==='new'?{type:'new',name:row.querySelector('.import-alternative-new').value}:second.startsWith('item:')?{type:'existing',id:second.slice(5)}:null};
             return {...fields,...(val==='new'?{type:'new',name:row.querySelector('.import-new-name').value}:val.startsWith('item:')?{type:'existing',id:val.slice(5)}:{type:val==='skip'?'skip':'unlinked'})};
         });
+        try{importDraft.instructionPlan=readInstructionReview(field('import-step-review'),importDraft.instructions);}catch(e){field('import-message').textContent=e.message;return;}
         const count=choices.filter(x=>x.type==='new'||x.alternativeChoice?.type==='new').length;
         if(!confirm('Save this recipe'+(count?' and create the selected inventory items as Not checked':'')+'? No shopping entries or stock amounts will change.'))return;
         importSaving=true;const controls=[...review.elements].filter(el=>!el.disabled);controls.forEach(el=>el.disabled=true);
@@ -770,4 +781,89 @@ function setupRecipeImport(){
         try{await refreshApp();showScreen('recipes');alert('Recipe saved'+(result.items.length?' with '+result.items.length+' new inventory item(s) marked Not checked':'')+'. Review timing separately in Edit Recipe.');}
         catch(e){console.error(e);alert('Recipe saved, but the display could not refresh. Reload the app to see it.');}
     });
+}
+
+// Instruction conversion is deliberately conservative and fully local.
+// Reviewed step text is a verbatim excerpt; only explicit durations can be approved.
+function instructionSourceKey(source){return String(source??'').replace(/\r\n/g,'\n').trim();}
+function parseInstructionSteps(source){
+    const text=instructionSourceKey(source);
+    if(!text)return [];
+    const rows=[];let section='';
+    const unsafeExample=/\b(?:batter(?:y|ies)|all[- ]purpose cleaner|bleach|laundry detergent)\b/i.test(text);
+    for(const line of text.split('\n')){
+        const trimmed=line.trim();if(!trimmed)continue;
+        if(/^(?:to make|for |to serve|instructions|directions|preparation)\b[^.!?]{0,100}:$/i.test(trimmed)){section=trimmed;continue;}
+        // Do not split decimal quantities, temperatures or abbreviations; sentence and explicit then boundaries only.
+        const pieces=trimmed.split(/(?<=[.!?;])\s+(?=[A-Z0-9])|(?<=,)\s+(?=then\s+(?:bake|broil|simmer|boil|roast|cook|chill|rest|microwave|grill|fry|steam)\b)/i);
+        for(const piece of pieces){
+            const sourceText=piece.trim();if(!sourceText)continue;
+            const durations=[...sourceText.matchAll(/\b(?:(at least|up to|about|approximately|around)\s+)?(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|to)\s*(\d+(?:\.\d+)?))?\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/gi)];
+            const temp=[...sourceText.matchAll(/\b\d+(?:\.\d+)?\s*(?:°\s*[FC]|degrees?\s*(?:Fahrenheit|Celsius|[FC])?\b)/gi)].map(m=>m[0].trim()).join(' / ');
+            let suggestion=null,warning='';
+            const actionRe=/\b(preheat|pan[- ]sear|air[- ]fry|bake|broil|roast|microwave|saut[eé]|simmer|boil|steam|grill|fry|cook|chill|refrigerate|freeze|rest|let stand|let sit|soak|knead|mix|whisk|stir|blend|beat|wait|cool|marinate|proof|rise)\b/gi;
+            if(durations.length===1&&!unsafeExample){
+                const d=durations[0],before=sourceText.slice(0,d.index);
+                const actions=[...before.matchAll(actionRe)],action=actions.at(-1);
+                const factor=/^s/i.test(d[4])?1/60:/^h/i.test(d[4])?60:1;
+                const min=Number(d[2])*factor,max=Number(d[3]||d[2])*factor;
+                if(action&&min>0&&max>=min&&max<=1440&&!/\b(?:do not|don't|never|not)\b/i.test(before.slice(Math.max(0,action.index-14),action.index))&&!/\b(?:ago|before serving|total time)\b/i.test(sourceText)&&!/\bup to\b/i.test(d[1]||'')){
+                    const name=action[0][0].toUpperCase()+action[0].slice(1).toLowerCase();
+                    suggestion={label:name,minutes:min,maxMinutes:max,sourceDuration:d[0],temperature:temp};
+                }else warning='Time mentioned; review manually.';
+            }else if(durations.length>1)warning='Multiple time references; review manually.';
+            if(unsafeExample&&durations.length)warning='Timer suggestions unavailable for this text.';
+            rows.push({text:sourceText,section,temperature:temp,suggestion,warning});
+        }
+    }
+    return rows.length<=200?rows:[];
+}
+function validInstructionPlan(recipe){
+    const p=recipe?.instructionPlan;
+    if(!p||p.version!==1||p.source!==instructionSourceKey(asLines(recipe.instructions))||!Array.isArray(p.steps)||!p.steps.length||p.steps.length>200)return null;
+    if(p.steps.some(s=>!s||typeof s.text!=='string'||!s.text.trim()||!p.source.includes(s.text)||s.timer&&(!Number.isFinite(s.timer.minutes)||s.timer.minutes<=0||s.timer.minutes>1440||typeof s.timer.label!=='string'||!s.timer.label)))return null;
+    return p;
+}
+function renderInstructionReview(container,source,prior=null){
+    container.replaceChildren();container._stepSource=instructionSourceKey(source);
+    const rows=parseInstructionSteps(source);
+    if(!rows.length){container._stepSource=null;if(source.trim()){const p=document.createElement('p');p.className='muted';p.textContent='Unable to extract a manageable step list. Original instructions will be kept.';container.append(p);}return;}
+    const panel=document.createElement('details');panel.className='compact-section instruction-review';panel.open=true;
+    const heading=document.createElement('summary');heading.textContent='Cooking steps and suggested timers';panel.append(heading);
+    const info=document.createElement('p');info.className='muted';info.textContent='Review the original wording. Select only the timers you want. Nothing starts automatically; times do not determine food doneness.';panel.append(info);
+    const useLabel=document.createElement('label');useLabel.className='recipe-editor-check';
+    const use=document.createElement('input');use.type='checkbox';use.className='instruction-use';use.checked=!!prior;useLabel.append(use,document.createTextNode('Use these shorter steps in Cooking Mode'));panel.append(useLabel);
+    let section='';
+    rows.forEach((s,i)=>{
+        if(s.section&&s.section!==section){const h=document.createElement('h4');h.textContent=s.section;panel.append(h);}section=s.section;
+        const row=document.createElement('div');row.className='instruction-review-row';row._step=s;
+        const p=document.createElement('p');p.className='recipe-text';p.textContent=(i+1)+'. '+s.text;row.append(p);
+        if(s.temperature){const temp=document.createElement('p');temp.className='muted';temp.textContent='Temperature as written: '+s.temperature;row.append(temp);}
+        if(s.suggestion){
+            const label=document.createElement('label');label.className='recipe-editor-check';
+            const check=document.createElement('input');check.type='checkbox';check.className='instruction-approve';check.checked=!!prior?.steps?.[i]?.timer&&prior.steps[i].text===s.text;
+            label.append(check,document.createTextNode(' '+s.suggestion.label+' timer · '+s.suggestion.sourceDuration));row.append(label);
+            const durationLabel=document.createElement('label');durationLabel.textContent='Timer minutes';
+            const duration=document.createElement('input');duration.type='number';duration.min='0.0001';duration.max='1440';duration.step='any';duration.className='instruction-duration';duration.value=check.checked?prior.steps[i].timer.minutes:s.suggestion.minutes;duration.disabled=!check.checked;durationLabel.hidden=!check.checked;durationLabel.append(duration);row.append(durationLabel);
+            check.addEventListener('change',()=>{duration.disabled=!check.checked;durationLabel.hidden=!check.checked;if(check.checked)use.checked=true;});
+        }else if(s.warning){const p=document.createElement('p');p.className='warning-text';p.textContent=s.warning;row.append(p);}
+        panel.append(row);
+    });
+    use.addEventListener('change',()=>{if(!use.checked)for(const check of panel.querySelectorAll('.instruction-approve')){check.checked=false;check.dispatchEvent(new Event('change'));}});
+    container.append(panel);
+}
+function readInstructionReview(container,source){
+    const key=instructionSourceKey(source);
+    if(container._stepSource!==key||!container.querySelector('.instruction-use')?.checked)return null;
+    const steps=[...container.querySelectorAll('.instruction-review-row')].map(row=>{
+        const s=row._step,check=row.querySelector('.instruction-approve');
+        let timer=null;
+        if(check?.checked&&s.suggestion){
+            const minutes=Number(row.querySelector('.instruction-duration').value);
+            if(!Number.isFinite(minutes)||minutes<=0||minutes>1440)throw Error('Review timer durations before saving.');
+            timer={...s.suggestion,minutes};
+        }
+        return {text:s.text,section:s.section,timer};
+    });
+    return steps.length?{version:1,source:key,steps}:null;
 }

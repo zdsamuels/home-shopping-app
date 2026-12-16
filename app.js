@@ -411,22 +411,25 @@ function renderHome() {
 
                 <p>
                     ${escapeHTML(item.quantity)}
-                    ${escapeHTML(item.unit)}
+                    ${escapeHTML(item.unit === "container" && Number(item.quantity) !== 1 ? "containers" : item.unit)}
                     · ${escapeHTML(item.storage)}
                 </p>
 
                 <p>
-                    Prepared:
+                    Prepared / received:
                     ${formatDate(item.receivedDate)}
                 </p>
 
                 <p>
                     ${expired
-                        ? "Past suggested use date. Do not assume safe."
-                        : "Suggested use by: " +
-                          formatDate(item.useByDate)}
+                        ? "Past use-by date. Do not assume safe."
+                        : item.useByDate ? "Use by: " + formatDate(item.useByDate)
+                        : "Use-by date not set."}
                 </p>
 
+                <button type="button" class="secondary-button"
+                    data-action="edit-leftover"
+                    data-id="${escapeHTML(item.id)}">Edit</button>
                 <button
                     class="secondary-button"
                     data-action="finish-leftover"
@@ -439,6 +442,109 @@ function renderHome() {
 
     }).join("");
 
+}
+
+
+// LEFTOVERS EDITOR — uses the existing offline store and backup/sync path.
+let leftoverDraft = null;
+let leftoverSaving = false;
+
+function openLeftoverEditor({id, name = "", returnScreen = activeScreen} = {}) {
+    if (leftoverSaving) return;
+    const previous = id ? appLeftovers.find(item => item.id === id && item.status !== "out") : null;
+    if (id && !previous) return;
+    leftoverDraft = {id: previous?.id || createId(), previous, returnScreen};
+    const field = key => document.getElementById("leftover-" + key);
+    field("editor-title").textContent = previous ? "Edit Leftovers" : "Add Leftovers";
+    field("name").value = previous?.name ?? name;
+    field("quantity").value = previous?.quantity ?? 1;
+    field("unit").value = previous?.unit || "container";
+    field("storage").value = previous?.storage || "Refrigerator";
+    field("received").max = localDate();
+    field("received").value = previous?.receivedDate || localDate();
+    field("use-by").value = previous?.useByDate || "";
+    field("message").textContent = "";
+    field("save").textContent = previous ? "Save Changes" : "Save Leftovers";
+    showScreen("leftover");
+}
+
+function buildLeftoverRecord(draft, values, today = localDate()) {
+    const {name, quantity, unit, storage, receivedDate, useByDate} = values;
+    const count = Number(quantity);
+    if (!String(name).trim() || !String(unit).trim() || !String(storage).trim())
+        throw Error("Enter the food name, amount unit and storage location.");
+    if (!Number.isFinite(count) || count <= 0) throw Error("Enter an amount greater than zero.");
+    if (!receivedDate || receivedDate > today) throw Error("Enter a prepared or received date no later than today.");
+    if (useByDate && useByDate < receivedDate) throw Error("Use-by date must not be before the prepared or received date.");
+    return {
+        ...draft.previous,
+        id: draft.id,
+        name: String(name).trim(),
+        quantity: count,
+        unit: String(unit).trim(),
+        storage: String(storage).trim(),
+        receivedDate,
+        useByDate: useByDate || "",
+        status: draft.previous?.status || "good"
+    };
+}
+
+function setupLeftovers() {
+    const field = key => document.getElementById("leftover-" + key);
+    field("cancel").addEventListener("click", () => {
+        if (leftoverSaving || !leftoverDraft) return;
+        showScreen(leftoverDraft.returnScreen);
+        leftoverDraft = null;
+    });
+    field("form").addEventListener("submit", async event => {
+        event.preventDefault();
+        if (!leftoverDraft || leftoverSaving) return;
+        leftoverSaving = true;
+        field("save").disabled = true;
+        field("cancel").disabled = true;
+        let saved = false;
+        const draft = leftoverDraft;
+        try {
+            const record = buildLeftoverRecord(draft, {
+                name: field("name").value,
+                quantity: field("quantity").value,
+                unit: field("unit").value,
+                storage: field("storage").value,
+                receivedDate: field("received").value,
+                useByDate: field("use-by").value
+            });
+            if (draft.previous) {
+                const latest = await getRecord("leftovers", draft.id);
+                if (!latest || latest.status === "out" || JSON.stringify(latest) !== JSON.stringify(draft.previous))
+                    throw Error("This leftover changed since you opened it. Cancel and reopen it before editing.");
+            }
+            await saveRecord("leftovers", record);
+            saved = true;
+            leftoverDraft = null;
+            await refreshApp();
+            if (activeScreen === "leftover") {
+                if (draft.returnScreen === "kitchen") {
+                    showScreen("kitchen");
+                    document.getElementById("kitchen-message").textContent = "Leftovers saved to Use It Up on Home.";
+                } else {
+                    showScreen("home");
+                }
+            }
+        } catch (error) {
+            console.error(error);
+            field("message").textContent = saved
+                ? "Leftovers saved. Return Home and refresh to see them."
+                : error.message || "Unable to save leftovers. Try again.";
+            if (saved && activeScreen === "leftover") {
+                showScreen("home");
+                alert("Leftovers were saved. Refresh the app to update the display.");
+            }
+        } finally {
+            leftoverSaving = false;
+            field("save").disabled = false;
+            field("cancel").disabled = false;
+        }
+    });
 }
 
 
@@ -2238,6 +2344,13 @@ case "delete-item": {
                         break;
 
 
+                    case "add-leftover":
+                        openLeftoverEditor();
+                        return;
+                    case "edit-leftover":
+                        openLeftoverEditor({id});
+                        return;
+
                     case "finish-leftover": {
 
                         const leftover =
@@ -2549,6 +2662,7 @@ document.getElementById("bulk-storage-form")
 
     });
 
+setupLeftovers();
 showScreen("home");
 
 console.log("Home Shopping App is ready.");

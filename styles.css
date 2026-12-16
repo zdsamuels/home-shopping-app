@@ -1069,3 +1069,55 @@ form .primary-button:last-child {
 .import-row-text .import-summary {font-size:14px;line-clamp:1;-webkit-line-clamp:1;margin:2px 0;}
 .import-row-status {font-size:13px;text-align:right;max-width:92px;flex-shrink:0;}
 .import-collapsible[open] {padding-bottom:12px;}
+.instruction-review {margin:12px 0;}
+.instruction-review-row {padding:10px 0;border-bottom:1px solid var(--border);}
+.instruction-review-row > p {margin:4px 0;}
+.instruction-review-row .recipe-editor-check {margin:8px 0;}
+
+
+/* Leftovers: use the existing form and card style. */
+.leftover-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:12px}
+.leftover-fields input {display:block;margin-top:8px}
+#freshness-suggestions {margin-top:12px}
+#add-screen > [data-action="add-leftover"] {margin-bottom:12px}
+#kitchen-log-leftovers {display:block;width:100%;margin:12px 0}
+
+/* v0.5.0: focus on the current instruction, active clocks, and one next stage per dish. */
+#kitchen-content .kitchen-meal-title {margin:0 0 12px;font-size:clamp(1.65rem,5vw,2.15rem);line-height:1.2;}
+#kitchen-content .kitchen-step-panel {border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:0 14px;margin:0 0 24px;}
+#kitchen-content .kitchen-step-panel[open] {padding-bottom:14px;}
+#kitchen-content .kitchen-step-panel > summary {font-size:16px;margin-bottom:8px;}
+#kitchen-content .kitchen-step-panel .kitchen-current-step {font-weight:550;line-height:1.45;font-size:clamp(1.25rem,4.5vw,1.65rem);margin-bottom:14px;}
+.kitchen-step-actions {display:flex;gap:8px;justify-content:flex-end;}
+.kitchen-step-actions > button {flex:1;margin:0;min-height:48px;}
+.kitchen-next-text {font-size:.85rem;margin:12px 0 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+#kitchen-timers h3 {font-size:.95rem;font-weight:650;color:var(--text-secondary);margin:14px 0 8px;}
+#kitchen-content .timer-running {border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:14px;margin:0 0 12px;}
+#kitchen-content .timer-running .kitchen-clock {font-size:clamp(3.2rem,14vw,4.8rem);line-height:1.08;margin:10px 0 5px;}
+.timer-running strong {font-size:1.3rem;}
+.timer-phase {font-weight:650;color:var(--primary);margin:2px 0;}
+.timer-phase:empty {display:none;}
+.timer-wall-time {font-size:1rem;margin:0 0 12px;}
+.timer-following {font-size:.88rem;margin:8px 0 0;}
+.timer-planned-time {font-size:.83rem;}
+.timer-ready-duration {font-size:1.42rem;font-weight:650;font-variant-numeric:tabular-nums;}
+#kitchen-content .timer-ready {padding:10px 0;margin:0;}
+.timer-ready-row > div {flex:1;}
+.timer-ready-row > button {min-width:76px;}
+.timer-ready-row strong {font-size:1.12rem;}
+.timer-ready-skip {background:transparent;border:0;text-decoration:underline;color:var(--primary);min-height:44px;padding:0 4px;}
+.timer-primary-actions {flex-wrap:wrap;gap:8px;}
+.timer-primary-actions > button {min-width:72px;padding:10px 8px;min-height:48px;}
+.timer-primary-actions .timer-ack {color:var(--primary);font-weight:650;}
+#kitchen-content .timer-options > summary {padding:8px 0 0;min-height:40px;}
+#kitchen-up-next {margin:14px 0 22px;font-size:.9rem;}
+#kitchen-up-next:empty,#kitchen-message:empty {display:none;}
+.kitchen-history-row {margin:9px 0;}
+.kitchen-history-row > * {display:block;overflow-wrap:anywhere;}
+.kitchen-safety-note {font-size:.84rem;margin-top:14px;}
+#kitchen-preview-result:not(:empty) {margin:16px 0;padding:8px 0;}
+#kitchen-screen:has(#kitchen-timers) .kitchen-section-label {font-size:.82rem;margin:0 0 3px;}
+body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header {padding:8px 18px;padding-top:calc(8px + env(safe-area-inset-top,0px));}
+body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header h1 {font-size:18px;margin:0;}
+body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header p {display:none;}
+body:has(#kitchen-screen:not([hidden]) #kitchen-timers) #app-content {padding-top:14px;}

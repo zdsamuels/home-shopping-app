@@ -28,17 +28,29 @@ function defaultChoice(g){const ids=ingredientIds(g).filter(id=>itemFor(id));ret
 function validStages(m){return Array.isArray(m?.stages)&&m.stages.length&&m.stages.every(x=>x&&mins(x.minutes)>0&&typeof x.action==='string')&&m.stages.reduce((n,x)=>n+Number(x.minutes),0)<=1440?m.stages.map(x=>({minutes:Number(x.minutes),action:x.action})):[];}
 function rowTasks(r,at=null){
  const name=itemFor(r.itemId)?.name||r.label, result=[];
- const add=(label,minutes,extra={})=>{const t={id:uid(),label,at,minutes,done:false,...extra};result.push(t);if(at!==null)at+=minutes*60000;return t;};
- if(mins(r.prep)>0)add(name+': Prep / preheat',Number(r.prep),{phase:'prep'});
- const stages=validStages(itemFor(r.itemId)?.cookingMethods?.[r.methodIndex]);
+ const method=itemFor(r.itemId)?.cookingMethods?.[r.methodIndex];
+ const methodName=String(method?.method||'').trim();
+ const boil=/^boil$/i.test(methodName);
+ let prior=null;
+ const add=(label,minutes,extra={})=>{
+  const t={id:uid(),label,at,minutes,done:false,component:name,previousTaskId:prior?.id||null,...extra};
+  result.push(t);prior=t;if(at!==null)at+=minutes*60000;return t;
+ };
+ if(mins(r.prep)>0)add(name+': '+(boil?'Boil water':'Prep / preheat'),Number(r.prep),{
+  phase:'prep',phaseLabel:boil?'Boil water':'Prep / preheat',
+  action:boil?'Check whether the water is boiling.':'Check preparation.'
+ });
+ const stages=validStages(method);
  const staged=stages.length&&Math.abs(stages.reduce((n,x)=>n+x.minutes,0)-Number(r.cook))<1e-8&&(r.override==null||r.override==='');
- if(mins(r.cook)>0){if(staged){let prior=null;stages.forEach((st,i)=>{prior=add(`${name} · Stage ${i+1}`,st.minutes,{phase:'cook',action:st.action||(i<stages.length-1?name+': stage finished. Start the next stage when ready.':''),previousTaskId:prior?.id||null});});}else add(name,Number(r.cook),{phase:'cook'});}
- if(mins(r.rest)>0)add(name+': Rest / finish',Number(r.rest),{phase:'rest'});
+ if(mins(r.cook)>0){
+  if(staged)stages.forEach((st,i)=>add(name+' · Stage '+(i+1),st.minutes,{phase:'cook',phaseLabel:(methodName?methodName+' · ':'')+'Stage '+(i+1),action:st.action||(i<stages.length-1?name+': stage finished. Start the next stage when ready.':'')}));
+  else add(name+': '+(boil?'Cook':methodName||'Cook'),Number(r.cook),{phase:'cook',phaseLabel:boil?'Cook':methodName||'Cook'});
+ }
+ if(mins(r.rest)>0)add(name+': Rest / finish',Number(r.rest),{phase:'rest',phaseLabel:'Rest / finish'});
  return result;
 }
 function taskTimer(t,s=session){return s.timers.find(x=>x.taskId===t.id);}
 function taskReady(t,s=session,now=Date.now()){if(taskTimer(t,s)||t.done||t.completedTimer)return false;if(!t.previousTaskId)return true;const prev=s.tasks.find(x=>x.id===t.previousTaskId),timer=prev&&taskTimer(prev,s);return !!prev&&(prev.completedTimer===true||prev.done===true&&!timer||!!timer&&timer.paused===null&&remaining(timer,now)===0);}
-function taskButton(t,i){return `<button class="secondary-button" data-start-task="${i}" ${taskReady(t)?'':'disabled'}>${taskTimer(t)?'Started':(t.done||t.completedTimer)?'Done':taskReady(t)?'Start timer':'Waiting for prior stage'}</button>`;}
 function methodValues(row){const item=itemFor(row.itemId);const m=item?.cookingMethods?.[row.methodIndex];return {prep:row.prepOverride??m?.prepMinutes??'',cook:row.override??(validStages(m).length?validStages(m).reduce((n,x)=>n+x.minutes,0):m?.minMinutes??m?.maxMinutes??''),rest:row.restOverride??'0',notes:[m?.temperature,m?.notes].filter(Boolean).join(' · ')};}
 function recipePlanRows(recipe){
  return (recipe.ingredients||[]).map(g=>{
@@ -49,7 +61,9 @@ function recipePlanRows(recipe){
 function newPlan(id){
  session=load();if(session){if(!confirm('A cooking session already exists. Resume it instead of replacing it?'))return;open();renderSession();return;}
  const recipe=appRecipes.find(r=>r.id===id);if(!recipe)return;
- draft={recipeId:recipe.id,name:recipe.name,steps:list(recipe.instructions),equipment:list(recipe.equipment),rows:recipePlanRows(recipe),mode:'now',ready:localDate(Date.now()+3600000),buffer:'0',openGroups:new Set()};
+ const approved=typeof validInstructionPlan==='function'?validInstructionPlan(recipe):null;
+ const reviewedSteps=approved?.steps||[];
+ draft={recipeId:recipe.id,name:recipe.name,instructionSteps:reviewedSteps,steps:approved?reviewedSteps.map((s,i)=>(s.section&&(i===0||s.section!==reviewedSteps[i-1].section)?s.section+'\n':'')+s.text):list(recipe.instructions),equipment:list(recipe.equipment),rows:recipePlanRows(recipe),mode:'now',ready:localDate(Date.now()+3600000),buffer:'0',openGroups:new Set()};
  open();renderPlan();
 }
 function stockText(id){
@@ -60,7 +74,7 @@ function stockText(id){
 function rowStock(r){
  const state=inventoryFor(r.itemId)?.status||'unknown';
  const style={good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted';
- const timing=r.untimed?'No timer':mins(r.cook)!==null?Number(r.cook)+' min cook':'No cooking time set';
+ const timing=r.untimed?'No timer':[mins(r.prep)>0?'Prep '+displayRemaining(Number(r.prep)*60000):'',mins(r.cook)>0?'Cook '+displayRemaining(Number(r.cook)*60000):'',mins(r.rest)>0?'Rest '+displayRemaining(Number(r.rest)*60000):''].filter(Boolean).join(' · ')||'No timer set';
  return `<span class="${style}">${esc(stockText(r.itemId))}</span> · ${esc(timing)}${r.quantity?' · Recipe: '+esc(r.quantity):''}`;
 }
 function rowHTML(r,i){
@@ -102,7 +116,7 @@ function readPlan(){
 }
 function renderPlan(){
  draft.openGroups ||= new Set();
- content().innerHTML=`<h2>${esc(draft.name)}</h2>${renderPlanRows()}
+ content().innerHTML=`<h2>${esc(draft.name)}</h2>${draft.instructionSteps?.some(s=>s.timer)?'<p class="muted">Reviewed instruction timers are ready in Cook Now. Start each when its step is ready; automatic Ready By scheduling is not available for these steps yet.</p>':''}${renderPlanRows()}
  <button class="primary-button" id="kitchen-simple-start" ${draft.mode==='ready'?'hidden':''}>Cook Now</button>
  <details class="compact-section" id="kitchen-plan-options" ${draft.optionsOpen||draft.mode==='ready'?'open':''}><summary>More cooking options</summary>
  <button class="secondary-button" id="kitchen-extra">+ Additional dish or task</button><label>Start option<select id="kitchen-mode"><option value="now" ${draft.mode==='now'?'selected':''}>Start Cooking Now</option><option value="ready" ${draft.mode==='ready'?'selected':''}>Ready By</option></select></label>
@@ -117,15 +131,37 @@ function confirmMissingIngredients(){
  return confirm('Some selected ingredients are marked Out or are unlinked:\n'+missing.map(r=>itemFor(r.itemId)?.name||r.label).join(', ')+'\nContinue anyway?');
 }
 function calculate(rows,mode,ready,buffer,now){
- const chosen=rows.filter(r=>r.include);const timed=chosen.filter(r=>!r.untimed);const b=mins(buffer);if(b===null)throw Error('Enter a valid extra time allowance.');
- for(const r of timed)if(['prep','cook','rest'].some(k=>mins(r[k])===null))throw Error('Enter prep, cook and rest minutes (0 if none) for '+r.label+', or mark checklist only.');
- const longest=Math.max(0,...timed.map(r=>['prep','cook','rest'].reduce((a,k)=>a+Number(r[k]),0)));if(!longest)throw Error('Add at least one timed component or task.');
+ if(draft?.instructionSteps?.some(s=>s.timer))throw Error('Reviewed instruction timers require Cook Now for this version. Their sequence and timing are not automatically scheduled.');
+ const chosen=rows.filter(r=>r.include);const candidates=chosen.filter(r=>!r.untimed);const b=mins(buffer);if(b===null)throw Error('Enter a valid extra time allowance.');
+ for(const r of candidates)if(['prep','cook','rest'].some(k=>r[k]!==''&&r[k]!=null&&mins(r[k])===null))throw Error('Enter valid prep, cook and rest minutes for '+r.label+', or mark No timer needed.');
+ // An estimate is based on user-entered times only. Blank durations are not inferred.
+ const timed=candidates.map(r=>({...r,prep:mins(r.prep)??0,cook:mins(r.cook)??0,rest:mins(r.rest)??0})).filter(r=>r.prep>0||r.cook>0||r.rest>0);
+ const longest=Math.max(0,...timed.map(r=>['prep','cook','rest'].reduce((a,k)=>a+Number(r[k]),0)));if(!longest)throw Error('No cooking times have been set. Enter a duration in Cooking settings, or choose Cook Now and use a custom timer.');
  const duration=(longest+b)*60000;const end=mode==='ready'?new Date(ready).getTime():now+duration;if(!Number.isFinite(end))throw Error('Choose a valid serving date and time.');const start=end-duration;if(mode==='ready'&&start<now-60000)throw Error('That serving time is too soon for the entered durations. Choose a later time.');
  const tasks=timed.flatMap(r=>rowTasks(r,end-b*60000-['prep','cook','rest'].reduce((a,k)=>a+Number(r[k]),0)*60000));
  return {version:1,recipeId:draft?.recipeId,name:draft?.name||'',start,end,duration,chosen:chosen.map(r=>({id:r.itemId,name:r.importLabel&&r.ids?.length<=1?r.importLabel:itemFor(r.itemId)?.name||r.label,quantity:r.quantity,checked:false})),equipment:(draft?.equipment||[]).map(name=>({name,checked:false})),steps:draft?.steps||[],step:0,tasks:tasks.sort((a,b)=>a.at-b.at),timers:[]};
 }
-function preview(){readPlan();try{const s=calculate(draft.rows,draft.mode,draft.ready,draft.buffer,Date.now());$('kitchen-preview-result').innerHTML=`<div class="card"><h3>Estimated schedule</h3><p>${Math.round(s.duration/60000*100)/100} min · Start ${esc(new Date(s.start).toLocaleString())} · Ready ${esc(new Date(s.end).toLocaleString())}</p>${s.tasks.map(t=>`<p>${t.at===null?'':esc(clock(t.at))+' — '}${esc(t.label)} (${t.minutes} min)</p>`).join('')}<button class="primary-button" id="kitchen-start">Save plan / open Cooking Mode</button></div>`;}catch(e){$('kitchen-preview-result').textContent=e.message;for(const el of content().querySelectorAll('[data-row]')){const r=draft.rows[Number(el.dataset.row)];if(r.include&&!r.untimed&&['prep','cook','rest'].some(k=>mins(r[k])===null)){el.querySelector("details").open=true;const group=el.closest("[data-plan-group]");if(group)group.open=true;}}}}
-function simpleSession(now){const chosen=draft.rows.filter(r=>r.include);return {version:1,recipeId:draft.recipeId,name:draft.name,start:now,end:null,duration:null,chosen:chosen.map(r=>({id:r.itemId,name:r.importLabel&&r.ids?.length<=1?r.importLabel:itemFor(r.itemId)?.name||r.label,quantity:r.quantity,checked:false})),equipment:draft.equipment.map(name=>({name,checked:false})),steps:draft.steps,step:0,tasks:chosen.filter(r=>!r.untimed).flatMap(r=>rowTasks(r)),timers:[]};}
+function preview(){
+ readPlan();const result=$('kitchen-preview-result');
+ try{
+  const s=calculate(draft.rows,draft.mode,draft.ready,draft.buffer,Date.now());
+  result.innerHTML=`<div class="card"><h3>Estimated schedule</h3><p class="muted">Only entered times are included. Untimed preparation and missing durations are not estimated. Start each timer yourself.</p><p>${displayRemaining(s.duration)} total (min:sec) · Start ${esc(new Date(s.start).toLocaleString())} · Ready ${esc(new Date(s.end).toLocaleString())}</p>${s.tasks.map(t=>`<p>${t.at===null?'':esc(clock(t.at))+' — '}${esc(t.label)} (${displayRemaining(t.minutes*60000)})</p>`).join('')}<button class="primary-button" id="kitchen-start">Start with this plan</button></div>`;
+ }catch(e){
+  result.textContent=e.message;
+  for(const el of content().querySelectorAll('[data-row]')){
+   const r=draft.rows[Number(el.dataset.row)];
+   if(r.include&&!r.untimed&&['prep','cook','rest'].some(k=>r[k]!==''&&r[k]!=null&&mins(r[k])===null)){el.querySelector("details").open=true;const group=el.closest("[data-plan-group]");if(group)group.open=true;}
+  }
+ }
+ result.setAttribute('tabindex','-1');result.focus({preventScroll:true});result.scrollIntoView({block:'center'});
+}
+function instructionTasks(steps){
+ return (steps||[]).flatMap((step,index)=>{
+  const timer=step.timer;if(!timer||mins(timer.minutes)===null||Number(timer.minutes)<=0)return [];
+  return [{id:uid(),label:'Step '+(index+1)+' · '+timer.label,minutes:Number(timer.minutes),at:null,done:false,phase:'cook',phaseLabel:timer.label,instructionStep:index,sourceDuration:timer.sourceDuration||'',temperature:timer.temperature||'',action:'Step '+(index+1)+' timer finished. Check the recipe instruction.'}];
+ });
+}
+function simpleSession(now){const chosen=draft.rows.filter(r=>r.include);return {version:1,recipeId:draft.recipeId,name:draft.name,start:now,end:null,duration:null,chosen:chosen.map(r=>({id:r.itemId,name:r.importLabel&&r.ids?.length<=1?r.importLabel:itemFor(r.itemId)?.name||r.label,quantity:r.quantity,checked:false})),equipment:draft.equipment.map(name=>({name,checked:false})),steps:draft.steps,step:0,reviewedInstructions:!!draft.instructionSteps?.length,tasks:[...instructionTasks(draft.instructionSteps),...chosen.filter(r=>!r.untimed).flatMap(r=>rowTasks(r))],timers:[]};}
 window.returnToKitchen=()=>{if(!editingFromKitchen)return false;editingFromKitchen=false;if(session){open();renderSession();}else if(draft){newPlan(draft.recipeId);}return true;};
 function editSavedRecipe(id){if(!id||!appRecipes.some(r=>r.id===id))throw Error('Saved recipe is unavailable.');editingFromKitchen=true;openRecipeEditor(id);}
 function remaining(t,now=Date.now()){return Math.max(0,t.paused??t.end-now);}
@@ -134,7 +170,6 @@ function timerLanes(s){
  const byId=new Map(s.tasks.map(t=>[t.id,t])),lanes=new Map();
  function root(t){const seen=new Set();while(t.previousTaskId&&byId.has(t.previousTaskId)&&!seen.has(t.id)){seen.add(t.id);t=byId.get(t.previousTaskId);}return t.id;}
  for(const t of s.tasks){
-  if(!(t.phase==='cook'||(!t.phase&&/: cook$/i.test(t.label))))continue;
   const id=root(t);if(!lanes.has(id))lanes.set(id,[]);lanes.get(id).push(t);
  }
  return [...lanes.values()];
@@ -145,54 +180,121 @@ function laneState(s,tasks){
  if(current)return {current,next:tasks.find(t=>t.previousTaskId===current.task.id&&!t.done&&!t.completedTimer&&!taskTimer(t,s))};
  return {ready:tasks.find(t=>taskReady(t,s)),finished:tasks.every(t=>t.done||t.completedTimer)};
 }
-function timerControls(t,i,optionsKey){
- return `<div class="timer-primary-actions"><button class="secondary-button" data-timer-action="pause" data-index="${i}">${t.paused==null?'Pause':'Resume'}</button><button class="secondary-button" data-timer-action="plus" data-index="${i}">+1 min</button></div>
+function taskTitle(t){
+ // Older saved sessions need no migration; their original labels remain visible.
+ return t?.component||t?.label||'Timer';
+}
+function phaseTitle(t){
+ if(!t)return '';
+ return t.phaseLabel||(t.phase==='prep'?'Prep / preheat':t.phase==='rest'?'Rest / finish':t.phase==='cook'?'Cook':'');
+}
+function finishLabel(task){
+ return task?.phase==='prep'?(/boil water/i.test(task.phaseLabel||'')?'Water ready':'Prep ready'):'Done';
+}
+function timerControls(t,i,optionsKey,task){
+ const expired=t.paused===null&&remaining(t)===0;
+ return `<div class="timer-primary-actions"><button class="secondary-button" data-timer-action="pause" data-index="${i}" ${expired?'disabled':''}>${t.paused==null?'Pause':'Resume'}</button><button class="secondary-button" data-timer-action="plus" data-index="${i}">+1 min</button><button class="secondary-button timer-ack" data-timer-action="complete" data-index="${i}">${finishLabel(task)}</button></div>
  <details class="compact-section timer-options" data-session-panel="${esc(optionsKey)}"><summary>Timer options</summary><button class="secondary-button" data-timer-action="minus" data-index="${i}">−1 min</button><button class="timer-remove" data-timer-action="remove" data-index="${i}">Remove timer</button></details>`;
 }
+function timerWallTime(t,now=Date.now()){
+ if(t.paused!==null)return 'Paused';
+ return (remaining(t,now)===0?'Timer ended at ':'Ends at ')+clock(t.end);
+}
 function runningCard(t,i,next=null,s=session){
- const expired=t.paused===null&&remaining(t)===0;
- return `<strong>${esc(t.name.replace(/: cook$/i,''))}</strong><div class="kitchen-clock" data-timer-clock="${i}">${displayRemaining(remaining(t))}</div><p class="timer-action-status" data-timer-message="${i}">${expired?esc(t.action||'Finished'):t.paused!==null?'Paused':''}</p>
- ${next?`<button class="primary-button timer-next-stage" data-start-task="${s.tasks.indexOf(next)}" data-next-stage ${taskReady(next,s)?'':'hidden disabled'}>Start next stage · ${displayRemaining(next.minutes*60000)}</button>`:''}
- ${timerControls(t,i,'timer-'+t.id)}`;
+ const expired=t.paused===null&&remaining(t)===0,task=s.tasks.find(x=>x.id===t.taskId);
+ return `<strong>${esc(task?taskTitle(task):t.name)}</strong>${task?.component&&task.phaseLabel?'<p class="timer-phase">'+esc(phaseTitle(task))+'</p>':''}<div class="kitchen-clock" data-timer-clock="${i}">${displayRemaining(remaining(t))}</div><p class="timer-wall-time muted" data-timer-wall="${i}">${esc(timerWallTime(t))}</p><p class="timer-action-status" data-timer-message="${i}">${expired?esc(t.action||'Timer finished'):''}</p>
+ ${next?`<p class="timer-following muted" data-next-hint="${s.tasks.indexOf(next)}" ${taskReady(next,s)?'hidden':''}>Next: ${esc(phaseTitle(next)||next.label)} · ${displayRemaining(next.minutes*60000)}</p><button class="primary-button timer-next-stage" data-start-task="${s.tasks.indexOf(next)}" data-next-stage ${taskReady(next,s)?'':'hidden disabled'}>Start ${esc(phaseTitle(next)||'next stage')} · ${displayRemaining(next.minutes*60000)}</button>`:''}
+ ${timerControls(t,i,'timer-'+t.id,task)}`;
 }
 function renderTimerBoard(s){
- const used=new Set(),lanes=timerLanes(s);
- const cards=lanes.map(tasks=>{
+ const used=new Set(),active=[],ready=[],waiting=[];
+ for(const tasks of timerLanes(s)){
   const state=laneState(s,tasks);
-  if(state.current){const {timer}=state.current;used.add(timer.id);return `<div class="timer-board-card">${runningCard(timer,s.timers.indexOf(timer),state.next,s)}</div>`;}
+  if(state.current){
+   const {timer}=state.current;used.add(timer.id);
+   const card=`<div class="timer-board-card timer-running">${runningCard(timer,s.timers.indexOf(timer),state.next,s)}</div>`;
+   active.push(card);continue;
+  }
   const t=state.ready;
-  if(!t)return `<div class="timer-board-card timer-done"><strong>${esc(tasks[0].label.replace(/ · Stage 1$|: Cook$/i,''))}</strong><span class="muted">${state.finished?'Done':'Waiting for earlier stage'}</span></div>`;
-  return `<div class="timer-board-card"><div class="timer-ready-row"><div><strong>${esc(t.label.replace(/: cook$/i,''))}</strong><div class="kitchen-clock">${displayRemaining(t.minutes*60000)}</div></div><button class="primary-button" data-start-task="${s.tasks.indexOf(t)}">Start</button></div>${t.action?`<p class="muted">After timer: ${esc(t.action)}</p>`:''}</div>`;
- });
- for(const [i,t] of s.timers.entries())if(!used.has(t.id))cards.push(`<div class="timer-board-card">${runningCard(t,i,null,s)}</div>`);
- return cards.join('')||'<p class="muted">No saved cooking timers. Add a custom timer below.</p>';
+  if(!t){if(!state.finished)waiting.push(`<p class="muted">${esc(taskTitle(tasks[0]))} · Waiting for earlier stage</p>`);continue;}
+  const next=tasks.find(x=>x.previousTaskId===t.id);
+  ready.push(`<div class="timer-board-card timer-ready"><div class="timer-ready-row"><div><strong>${esc(taskTitle(t))}</strong><p class="timer-phase">${esc(t.component?phaseTitle(t):t.instructionStep!=null?'Reviewed instruction timer':phaseTitle(t))}</p><span class="timer-ready-duration">${displayRemaining(t.minutes*60000)}</span>${t.at!=null?`<span class="muted timer-planned-time"> · Planned ${esc(clock(t.at))}</span>`:''}</div><button class="primary-button" data-start-task="${s.tasks.indexOf(t)}">Start</button></div>${next?`<p class="muted timer-following">Next: ${esc(phaseTitle(next)||next.label)} · ${displayRemaining(next.minutes*60000)}</p>`:''}${t.instructionStep!=null?`<p class="muted timer-following">Recipe: ${esc(t.sourceDuration)}${t.temperature?' · '+esc(t.temperature):''}</p>`:''}${t.phase==='prep'?`<button type="button" class="timer-ready-skip" data-complete-task="${s.tasks.indexOf(t)}">${/boil water/i.test(t.phaseLabel||'')?'Water is already boiling':'Prep already done'}</button>`:''}</div>`);
+ }
+ for(const [i,t] of s.timers.entries())if(!used.has(t.id))active.push(`<div class="timer-board-card timer-running">${runningCard(t,i,null,s)}</div>`);
+ const complete=s.tasks.filter(t=>t.done||t.completedTimer);
+ return (active.length?'<div class="timer-active-list"><h3>Active timers</h3>'+active.join('')+'</div>':'')+
+  (ready.length?'<div class="timer-ready-list"><h3>Ready to start</h3>'+ready.join('')+'</div>':'')+
+  waiting.join('')+
+  (!active.length&&!ready.length&&!waiting.length?'<p class="muted">'+(complete.length?'All planned timers acknowledged.':'No saved cooking timers. Add a custom timer below.')+'</p>':'');
+}
+function completeTask(task,now=Date.now(),timer=null){
+ if(!task)return;
+ task.done=true;task.completedTimer=!!timer;task.completedAt=now;
+ if(timer&&timer.paused===null&&remaining(timer,now)===0)task.timerEndedAt=timer.end;
+}
+function taskHistory(s){
+ return s.tasks.filter(t=>t.startedAt!=null||t.completedAt!=null||t.done||t.completedTimer).map(t=>{
+  const detail=[t.startedAt!=null?'Started '+clock(t.startedAt):'',t.timerEndedAt!=null?'Timer ended '+clock(t.timerEndedAt):'',t.completedAt!=null?'Marked done '+clock(t.completedAt):t.done||t.completedTimer?'Done':''].filter(Boolean);
+  return `<p class="kitchen-history-row"><strong>${esc(t.label)}</strong><span class="muted">${esc(detail.join(' · '))}</span></p>`;
+ }).join('')||'<p class="muted">No recorded activity yet.</p>';
+}
+function nextScheduleHint(s,now=Date.now()){
+ const ready=s.tasks.filter(t=>t.at!=null&&taskReady(t,s,now)).sort((a,b)=>a.at-b.at);
+ if(!ready.length)return '';
+ const t=ready[0],more=ready.filter(x=>x.at<=now).length-1;
+ return t.at<=now?'Suggested now: '+t.label+(more>0?' · '+more+' more due':''):
+  'Coming up: '+t.label+' at '+clock(t.at)+' (in '+displayRemaining(t.at-now)+')';
 }
 function renderSession(){
  if(!session){content().innerHTML='<p>No active session. Open a recipe and choose Cook.</p>';return;}
- const s=session,opened=new Set([...content().querySelectorAll('details[data-session-panel][open]')].map(d=>d.dataset.sessionPanel));
- content().innerHTML=`<h2>${esc(s.name)}</h2>${s.end!==null?`<p>Estimated ready ${esc(new Date(s.end).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))}</p>`:''}<p id="kitchen-live" role="status"></p>
+ const s=session,firstRender=!content().querySelector('#kitchen-timers'),opened=new Set([...content().querySelectorAll('details[data-session-panel][open]')].map(d=>d.dataset.sessionPanel));
+ const customName=$('kitchen-timer-name')?.value||'',customMinutes=$('kitchen-timer-min')?.value||'';
+ const step=Number.isInteger(s.step)?Math.min(Math.max(s.step,0),Math.max(s.steps.length-1,0)):0;
+ content().innerHTML=`<h2 class="kitchen-meal-title">${esc(s.name)}</h2>${s.end!==null?`<p class="muted">Estimated ready ${esc(clock(s.end))}</p>`:''}<p id="kitchen-live" role="status"></p>
+ ${s.steps.length?`<details class="kitchen-step-panel compact-section" data-session-panel="instructions" ${opened.has('instructions')||firstRender?'open':''}><summary>Step ${step+1} of ${s.steps.length}</summary><p class="recipe-text kitchen-current-step">${esc(s.steps[step])}</p><div class="kitchen-step-actions"><button class="secondary-button" id="kitchen-prev" ${step===0?'disabled':''}>Previous</button><button class="primary-button" id="kitchen-next" ${step===s.steps.length-1?'hidden':''}>Next step</button></div>${step<s.steps.length-1?`<p class="muted kitchen-next-text">Up next: ${esc(s.steps[step+1])}</p>`:''}</details>`:''}
  <div id="kitchen-timers">${renderTimerBoard(s)}</div>
- ${s.steps.length?`<details class="compact-section" data-session-panel="instructions" ${opened.has('instructions')?'open':''}><summary>Instructions · Step ${s.step+1} of ${s.steps.length}</summary><p class="recipe-text kitchen-current-step">${esc(s.steps[s.step])}</p><div class="recipe-actions"><button class="secondary-button" id="kitchen-prev" ${s.step===0?'disabled':''}>Previous</button><button class="secondary-button" id="kitchen-next" ${s.step===s.steps.length-1?'disabled':''}>Next</button></div></details>`:''}
- <details class="compact-section" data-session-panel="prep" ${opened.has('prep')?'open':''}><summary>Preparation checklist</summary>${['chosen','equipment'].map(k=>s[k].map((r,i)=>`<label class="kitchen-check"><input type="checkbox" data-check-kind="${k}" data-index="${i}" ${r.checked?'checked':''}>${esc(r.name)} ${esc(r.quantity||'')}</label>`).join('')).join('')}</details>
- <details class="compact-section" data-session-panel="tasks" ${opened.has('tasks')?'open':''}><summary>Cooking schedule and prep timers</summary>${s.tasks.map((t,i)=>`<div class="kitchen-lane"><label class="kitchen-check"><input type="checkbox" data-check-kind="tasks" data-index="${i}" ${t.done?'checked':''}>${t.at===null?'':esc(clock(t.at))+' — '}${esc(t.label)} (${t.minutes} min)</label>${t.phase==='cook'||(!t.phase&&/: cook$/i.test(t.label))?'':taskButton(t,i)}</div>`).join('')}</details>
- <details class="compact-section" data-session-panel="newtimer" ${opened.has('newtimer')?'open':''}><summary>+ Custom timer</summary><label>Timer name<input id="kitchen-timer-name" placeholder="e.g. Pasta"></label><label>Minutes<input id="kitchen-timer-min" type="number" min="0.01" max="1440" step="any"></label><button class="primary-button" id="kitchen-add-timer">Start timer</button></details>
- <button class="primary-button" id="kitchen-finish">Finish / Review inventory</button>
+ <p id="kitchen-up-next" class="muted">${esc(nextScheduleHint(s))}</p>
+ <details class="compact-section" data-session-panel="prep" ${opened.has('prep')?'open':''}><summary>Ingredients &amp; equipment</summary>${['chosen','equipment'].map(k=>s[k].map((r,i)=>`<label class="kitchen-check"><input type="checkbox" data-check-kind="${k}" data-index="${i}" ${r.checked?'checked':''}>${esc(r.name)} ${esc(r.quantity||'')}</label>`).join('')).join('')}</details>
+ <details class="compact-section" data-session-panel="tasks" ${opened.has('tasks')?'open':''}><summary>Full schedule &amp; activity</summary>${s.tasks.map((t,i)=>`<div class="kitchen-lane"><label class="kitchen-check"><input type="checkbox" data-check-kind="tasks" data-index="${i}" ${t.done?'checked':''} ${taskTimer(t,s)||t.completedTimer?'disabled':''}>${t.at===null?'':esc(clock(t.at))+' — '}${esc(t.label)} (${displayRemaining(t.minutes*60000)})</label></div>`).join('')}<h3>Activity</h3>${taskHistory(s)}</details>
+ <details class="compact-section" data-session-panel="newtimer" ${opened.has('newtimer')?'open':''}><summary>+ Custom timer</summary><label>Timer name<input id="kitchen-timer-name" value="${esc(customName)}" placeholder="e.g. Pasta"></label><label>Minutes<input id="kitchen-timer-min" type="number" min="0.01" max="1440" step="any" value="${esc(customMinutes)}"></label><button class="primary-button" id="kitchen-add-timer">Start timer</button></details>
+ <button class="primary-button" id="kitchen-finish">Finish cooking</button>
  <details class="compact-section" data-session-panel="options" ${opened.has('options')?'open':''}><summary>Session options</summary><button class="secondary-button" id="kitchen-wake" aria-pressed="${!!wake&&!wake.released}">${wake&&!wake.released?'Screen awake: On':'Keep screen awake: Off'}</button>
  ${s.steps.length?'<button class="secondary-button" id="kitchen-edit-current">Edit current instruction</button>':''}
  ${s.recipeId?'<button class="secondary-button" id="kitchen-edit-active">Edit saved recipe</button><p class="muted">Edits apply next time. Your current steps and timers stay unchanged.</p>':''}<button class="danger-button" id="kitchen-discard">Discard session</button></details>
- <p class="muted">Timers are estimates, not proof of food doneness. Check food independently.</p>`;
+ <p class="muted kitchen-safety-note">Timers are reminders, not proof of food doneness.</p>`;
  for(const details of content().querySelectorAll('[data-session-panel]'))if(opened.has(details.dataset.sessionPanel))details.open=true;
  tick();
 }
-function addTimer(name,n,task=null){if(!name.trim()||mins(n)===null||Number(n)<=0)throw Error('Enter a timer name and positive duration.');
+function addTimer(name,n,task=null){
+ if(!name.trim()||mins(n)===null||Number(n)<=0)throw Error('Enter a timer name and positive duration.');
  if(task&&!taskReady(task))return;
- if(task?.previousTaskId){const prev=session.tasks.find(x=>x.id===task.previousTaskId),timer=prev&&taskTimer(prev);if(timer&&timer.paused===null&&remaining(timer)===0){prev.completedTimer=true;prev.done=true;session.timers=session.timers.filter(x=>x.id!==timer.id);}}
- session.timers.push({id:uid(),name:name.trim(),end:Date.now()+Number(n)*60000,paused:null,announced:false,...(task?{taskId:task.id,action:task.action||''}:{})});persist(session);renderSession();}
+ const now=Date.now();
+ if(task?.previousTaskId){
+  const prev=session.tasks.find(x=>x.id===task.previousTaskId),timer=prev&&taskTimer(prev);
+  if(timer&&timer.paused===null&&remaining(timer,now)===0){completeTask(prev,now,timer);session.timers=session.timers.filter(x=>x.id!==timer.id);}
+ }
+ if(task)task.startedAt=now;
+ session.timers.push({id:uid(),name:name.trim(),end:now+Number(n)*60000,startedAt:now,paused:null,announced:false,...(task?{taskId:task.id,action:task.action||''}:{})});
+ persist(session);renderSession();
+}
+function completeTimerAt(i,now=Date.now()){
+ const timer=session.timers[i];if(!timer)return false;
+ const task=session.tasks.find(x=>x.id===timer.taskId);
+ if(remaining(timer,now)>0&&!confirm('Mark '+(task?.label||timer.name)+' done before the timer ends?'))return false;
+ completeTask(task,now,timer);session.timers.splice(i,1);return true;
+}
 function tick(){
- if(!session)return;const now=Date.now(), due=session.tasks.filter(t=>!t.done&&!taskTimer(t)&&t.at!==null&&t.at<=now&&taskReady(t,session,now)), expired=session.timers.filter(t=>t.paused===null&&remaining(t,now)===0);
- if(activeScreen==='kitchen'&&$('kitchen-live')){const live=$('kitchen-live'),text=[now<session.start?'Start in '+displayRemaining(session.start-now):session.end!==null&&now>=session.end?'Estimated serving time reached.':'',due.length?'Due: '+due.map(t=>t.label).join('; '):''].filter(Boolean).join(' · ');if(live.textContent!==text)live.textContent=text;}
+ if(!session)return;const now=Date.now(),expired=session.timers.filter(t=>t.paused===null&&remaining(t,now)===0);
+ if(activeScreen==='kitchen'&&$('kitchen-live')){
+  const live=$('kitchen-live'),text=[now<session.start?'Start in '+displayRemaining(session.start-now):session.end!==null&&now>=session.end?'Estimated serving time reached.':''].filter(Boolean).join(' · ');
+  if(live.textContent!==text)live.textContent=text;
+  const hint=$('kitchen-up-next'),next=nextScheduleHint(session,now);if(hint&&hint.textContent!==next)hint.textContent=next;
+ }
  for(const el of content().querySelectorAll('[data-timer-clock]')){const t=session.timers[Number(el.dataset.timerClock)];if(t){const left=remaining(t,now);el.textContent=displayRemaining(left);el.classList.toggle('timer-expired',left===0&&t.paused===null);}}
- for(const el of content().querySelectorAll('[data-timer-message]')){const t=session.timers[Number(el.dataset.timerMessage)];if(t){const text=t.paused!==null?'Paused':remaining(t,now)===0?(t.action||'Finished'):'';if(el.textContent!==text)el.textContent=text;}}
+ for(const el of content().querySelectorAll('[data-timer-wall]')){const t=session.timers[Number(el.dataset.timerWall)];if(t){const text=timerWallTime(t,now);if(el.textContent!==text)el.textContent=text;}}
+ for(const el of content().querySelectorAll('[data-timer-message]')){const t=session.timers[Number(el.dataset.timerMessage)];if(t){const text=t.paused===null&&remaining(t,now)===0?(t.action||'Timer finished'):'';if(el.textContent!==text)el.textContent=text;}}
+ for(const el of content().querySelectorAll('[data-next-hint]')){const next=session.tasks[Number(el.dataset.nextHint)];if(next)el.hidden=taskReady(next,session,now);}
+ for(const el of content().querySelectorAll('[data-timer-action="pause"]')){const t=session.timers[Number(el.dataset.index)];if(t)el.disabled=t.paused===null&&remaining(t,now)===0;}
  for(const b of content().querySelectorAll('[data-start-task]')){const t=session.tasks[Number(b.dataset.startTask)];if(!t)continue;const ready=taskReady(t,session,now);b.disabled=!ready;if(b.hasAttribute('data-next-stage')){b.hidden=!ready;}else if(b.closest('#kitchen-timers')){b.textContent=ready?'Start':t.done||t.completedTimer?'Done':'Waiting';}else b.textContent=taskTimer(t)?'Started':t.done||t.completedTimer?'Done':ready?'Start timer':'Waiting';}
  const fresh=expired.filter(t=>!t.announced);
  if(fresh.length){fresh.forEach(t=>t.announced=true);try{persist(session);if(alertMode()!=='silent'){try{navigator.vibrate?.(300);}catch(e){console.warn(e);}notifyTimers(fresh);}}catch(e){console.error(e);}}
@@ -204,10 +306,10 @@ function suggestedUsage(rows,q){if(q.kind==='spare'||!normalizedUnit(q.unit)||!r
 function review(){if(!session.sessionId)persist(session);const ids=[...new Set(session.chosen.map(x=>x.id).filter(Boolean))];const items=ids.map(itemFor).filter(Boolean);content().innerHTML=`<h2>Finish cooking</h2><p>Review what you used. Blank amounts leave inventory unchanged.</p>${items.map((item,i)=>{const q=quantityInfo(item);if(!q)return `<p class="muted">${esc(item.name)} — quantity not tracked</p>`;const rows=session.chosen.filter(r=>r.id===item.id),suggestion=suggestedUsage(rows,q);return `<div class="kitchen-lane"><strong>${esc(item.name)}</strong><p class="muted">Recipe: ${esc(rows.map(r=>r.quantity||'Not specified').join(' + '))}</p><label for="usage-${i}">Amount used (${esc(q.unit||'units')}${q.kind==='spare'?' spare / unopened':''})</label><input id="usage-${i}" data-review-id="${esc(item.id)}" type="number" min="0" max="${q.count}" step="any" value="${suggestion??''}" placeholder="Leave unchanged" data-original="${q.count}" data-unit="${esc(q.unit||'')}" data-kind="${esc(q.kind||'total')}"><p data-usage-preview>${q.count} → ${suggestion===null?q.count:Math.round((q.count-suggestion)*1e8)/1e8} ${esc(q.unit||'units')}</p>${suggestion===null?'<p class="muted">Enter the amount in your inventory units, if known.</p>':''}</div>`;}).join('')}<button class="primary-button" id="kitchen-confirm-finish">Confirm &amp; finish</button><button class="secondary-button" id="kitchen-skip-finish">Finish without updating inventory</button><button class="secondary-button" id="kitchen-return">Back to cooking</button>`;}
 function receiptId(id){return 'kitchen-finish:'+id;}
 function transactReceipt(id,changes,undo=false){return new Promise((resolve,reject)=>{const tx=db.transaction(['items','settings'],'readwrite'),items=tx.objectStore('items'),settings=tx.objectStore('settings');let reason,result;const abort=e=>{reason=e;tx.abort();};tx.oncomplete=()=>{window.cloudLocalChanged?.();resolve(result);};tx.onabort=()=>reject(reason||tx.error||Error('Inventory update aborted'));const req=settings.get(receiptId(id));req.onsuccess=()=>{const prior=req.result?.value;if(!undo&&prior){result=prior;return;}if(undo&&(!prior||prior.undone)){result=prior;return;}const entries=undo?prior.changes:changes;const stamp=new Date().toISOString();result=undo?{...prior,undone:true}:{id,changes:[],undone:false};let pending=entries.length;const done=()=>settings.put({id:receiptId(id),value:result});if(!pending){done();return;}for(const c of entries){const r=items.get(c.id);r.onsuccess=()=>{const item=r.result,q=item&&quantityInfo(item);if(!q||q.count!==(undo?c.after:c.before)||(q.unit||'')!==c.unit||(q.kind||'total')!==c.kind||(undo&&item.updatedAt!==c.stamp)){abort(Error('Inventory changed. No changes saved.'));return;}const count=undo?c.before:c.after;items.put({...item,quantityTracking:{...q,count},updatedAt:stamp});if(!undo)result.changes.push({...c,stamp});if(--pending===0)done();};}};});}
-let lastReceipt=null;
-function renderFinished(){content().innerHTML=`<h2>Enjoy your meal!</h2><p>${lastReceipt?.undone?'Inventory update undone.':lastReceipt?.changes.length?'Inventory updated.':'Cooking finished without changing inventory.'}</p>${lastReceipt?.changes.length&&!lastReceipt.undone?`<div class="card">${lastReceipt.changes.map(c=>`<p>${esc(c.name)}: ${c.before} → ${c.after} ${esc(c.unit)}</p>`).join('')}</div><button class="secondary-button" id="kitchen-undo">Undo inventory update</button>${lastReceipt.changes.some(c=>c.after===0)?'<button class="secondary-button" id="kitchen-restock">Add depleted items to shopping list</button>':''}`:''}<button class="primary-button" data-screen="recipes">Done</button>`;}
+let lastReceipt=null, lastMealName="";
+function renderFinished(){content().innerHTML=`<h2>Enjoy your meal!</h2><p>${lastReceipt?.undone?'Inventory update undone.':lastReceipt?.changes.length?'Inventory updated.':'Cooking finished without changing inventory.'}</p>${lastReceipt?.changes.length&&!lastReceipt.undone?`<div class="card">${lastReceipt.changes.map(c=>`<p>${esc(c.name)}: ${c.before} → ${c.after} ${esc(c.unit)}</p>`).join('')}</div><button class="secondary-button" id="kitchen-undo">Undo inventory update</button>${lastReceipt.changes.some(c=>c.after===0)?'<button class="secondary-button" id="kitchen-restock">Add depleted items to shopping list</button>':''}`:''}<button class="secondary-button" id="kitchen-log-leftovers">+ Log Leftovers</button><button class="primary-button" data-screen="recipes">Done</button>`;}
 async function finish(skip=false){if(!session)return;if(!session.sessionId)persist(session);const changes=[];if(!skip)for(const el of content().querySelectorAll('[data-review-id]')){if(el.validity.badInput)throw Error('Enter a valid amount.');if(el.value===''||Number(el.value)===0)continue;const used=Number(el.value),before=Number(el.dataset.original);if(!Number.isFinite(used)||used<0||used>before||el.validity.badInput)throw Error('Enter an amount between zero and the current count.');changes.push({id:el.dataset.reviewId,name:itemFor(el.dataset.reviewId)?.name||'Item',before,after:Math.round((before-used)*1e8)/1e8,unit:el.dataset.unit,kind:el.dataset.kind});}if(!confirm(skip?'Finish without changing inventory?':'Confirm ingredient usage and finish cooking?'))return;
- lastReceipt=await transactReceipt(session.sessionId,changes);localStorage.removeItem(key);session=null;await releaseWake();renderFinished();await refreshApp();}
+ lastReceipt=await transactReceipt(session.sessionId,changes);lastMealName=session.name||"";localStorage.removeItem(key);session=null;await releaseWake();renderFinished();await refreshApp();}
 function guarded(fn){return async e=>{if(busy)return;busy=true;try{await fn(e);}catch(err){console.error(err);alert(err.message||'Unable to complete cooking action.');}finally{busy=false;}};}
 document.addEventListener('DOMContentLoaded',()=>{
  const preference=$('cooking-alert-mode');preference.value=alertMode();
@@ -219,8 +321,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  document.addEventListener('click',e=>{if(e.target.closest('#recipe-editor-form [data-screen=recipes]')&&editingFromKitchen){e.stopImmediatePropagation();window.returnToKitchen();}else if(e.target.closest('[data-screen]')&&activeScreen==='edit-recipe'){editingFromKitchen=false;}},true);
  document.addEventListener('click',guarded(async e=>{const b=e.target.closest('[data-kitchen-recipe]');if(b)newPlan(b.dataset.kitchenRecipe);}));
  content().addEventListener('input',e=>{const el=e.target;if(el.dataset.reviewId){const n=Number(el.value),before=Number(el.dataset.original);el.parentElement.querySelector('[data-usage-preview]').textContent=Number.isFinite(n)&&n>=0&&n<=before?`${before} → ${Math.round((before-n)*1e8)/1e8} ${el.dataset.unit||'units'}`:'Enter a valid amount';}});
- content().addEventListener('change',guarded(e=>{const el=e.target;if(el.dataset.kfield){const k=el.dataset.kfield;readPlan();if(k==='itemId'||k==='methodIndex'){const r=draft.rows[Number(el.closest('[data-row]').dataset.row)];if(k==='itemId')r.methodIndex=0;Object.assign(r,methodValues(r));renderPlan();}else {const row=el.closest('[data-row]');row.querySelector('[data-row-stock]').innerHTML=rowStock(draft.rows[Number(row.dataset.row)]);const section=row.closest('[data-plan-group]');if(section){const group=planSections(draft.rows).find(g=>g.id===section.dataset.planGroup);if(group)section.querySelector('[data-plan-group-status]').textContent=groupStatus(group);}$('kitchen-preview-result').replaceChildren();}}else if(['kitchen-mode','kitchen-ready','kitchen-buffer'].includes(el.id)){$('kitchen-ready-label').hidden=$('kitchen-mode').value==='now';$('kitchen-simple-start').hidden=$('kitchen-mode').value==='ready';$('kitchen-preview').textContent=$('kitchen-mode').value==='ready'?'Preview schedule':'Plan with timers';$('kitchen-preview-result').replaceChildren();}else if(el.dataset.checkKind){const k=el.dataset.checkKind;session[k][Number(el.dataset.index)][k==='tasks'?'done':'checked']=el.checked;persist(session);if(k==='tasks')renderSession();else tick();}}));
- content().addEventListener('click',guarded(async e=>{const b=e.target.closest('button');if(!b)return;switch(b.id){case 'kitchen-extra':{readPlan();const name=prompt('Additional dish or task name:');if(name?.trim()){draft.rows.push({label:name.trim(),ids:[],itemId:'',manual:true,include:true,optional:false,quantity:'',methodIndex:0,prep:'',cook:'',rest:'0'});renderPlan();}break;}case 'kitchen-edit-plan':readPlan();editSavedRecipe(draft.recipeId);break;case 'kitchen-edit-current':{const text=prompt('Edit this instruction for this meal only:',session.steps[session.step]||'');if(text!==null&&text.trim()){const next=JSON.parse(JSON.stringify(session));next.steps[next.step]=text.trim();persist(next);renderSession();}break;}case 'kitchen-edit-active':editSavedRecipe(session.recipeId);break;case 'kitchen-simple-start':readPlan();if(!confirmMissingIngredients())break;persist(simpleSession(Date.now()));renderSession();break;case 'kitchen-preview':preview();break;case 'kitchen-start':readPlan();if(!confirmMissingIngredients())break;persist(calculate(draft.rows,draft.mode,draft.ready,draft.buffer,Date.now()));renderSession();break;case 'kitchen-prev':session.step--;persist(session);renderSession();break;case 'kitchen-next':session.step++;persist(session);renderSession();break;case 'kitchen-add-timer':addTimer($('kitchen-timer-name').value,$('kitchen-timer-min').value);break;case 'kitchen-wake':if(wake&&!wake.released){await releaseWake();renderSession();break;}if(!navigator.wakeLock)throw Error('Screen wake lock is unavailable on this device.');wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{const b=$('kitchen-wake');if(b){b.textContent='Keep screen awake: Off';b.setAttribute('aria-pressed','false');}});renderSession();break;case 'kitchen-finish':review();break;case 'kitchen-return':renderSession();break;case 'kitchen-confirm-finish':await finish();break;case 'kitchen-skip-finish':await finish(true);break;case 'kitchen-undo':if(lastReceipt&&confirm('Undo these inventory deductions?')){lastReceipt=await transactReceipt(lastReceipt.id,[],true);renderFinished();await refreshApp();}break;case 'kitchen-restock':if(lastReceipt&&!lastReceipt.undone){for(const c of lastReceipt.changes.filter(c=>c.after===0)){const current=await getRecord('items',c.id);if(current&&quantityInfo(current)?.count===0)await addToShoppingList(c.id);}await refreshApp();b.textContent='Added to shopping list';b.disabled=true;}break;case 'kitchen-discard':if(confirm('Discard this session and its timers? Inventory will not change.')){localStorage.removeItem(key);session=null;await releaseWake();renderSession();}break;default:if(b.dataset.startTask!==undefined){const t=session.tasks[Number(b.dataset.startTask)];if(t&&taskReady(t))addTimer(t.label,t.minutes,t);}else if(b.dataset.timerAction){const i=Number(b.dataset.index),t=session.timers[i],now=Date.now();switch(b.dataset.timerAction){case 'pause':if(t.paused===null)t.paused=remaining(t,now);else{t.end=now+t.paused;t.paused=null;}break;case 'plus':case 'minus':{const ms=Math.max(0,remaining(t,now)+(b.dataset.timerAction==='plus'?60000:-60000));if(t.paused!==null)t.paused=ms;else t.end=now+ms;if(ms>0)t.announced=false;break;}case 'remove':{const task=session.tasks.find(x=>x.id===t.taskId);if(task&&t.paused===null&&remaining(t,now)===0){task.completedTimer=true;task.done=true;}session.timers.splice(i,1);break;}}persist(session);renderSession();}}}));
+ content().addEventListener('change',guarded(e=>{const el=e.target;if(el.dataset.kfield){const k=el.dataset.kfield;readPlan();if(k==='itemId'||k==='methodIndex'){const r=draft.rows[Number(el.closest('[data-row]').dataset.row)];if(k==='itemId')r.methodIndex=0;Object.assign(r,methodValues(r));renderPlan();}else {const row=el.closest('[data-row]');row.querySelector('[data-row-stock]').innerHTML=rowStock(draft.rows[Number(row.dataset.row)]);const section=row.closest('[data-plan-group]');if(section){const group=planSections(draft.rows).find(g=>g.id===section.dataset.planGroup);if(group)section.querySelector('[data-plan-group-status]').textContent=groupStatus(group);}$('kitchen-preview-result').replaceChildren();}}else if(['kitchen-mode','kitchen-ready','kitchen-buffer'].includes(el.id)){$('kitchen-ready-label').hidden=$('kitchen-mode').value==='now';$('kitchen-simple-start').hidden=$('kitchen-mode').value==='ready';$('kitchen-preview').textContent=$('kitchen-mode').value==='ready'?'Preview schedule':'Plan with timers';$('kitchen-preview-result').replaceChildren();}else if(el.dataset.checkKind){const k=el.dataset.checkKind;const row=session[k][Number(el.dataset.index)];if(k==='tasks'){if(taskTimer(row)||row.completedTimer){renderSession();return;}if(el.checked){if(!taskReady(row)){renderSession();return;}completeTask(row);}else{if(session.tasks.some(t=>t.previousTaskId===row.id&&(t.done||t.completedTimer||taskTimer(t)))){alert('A later stage has already started.');renderSession();return;}row.done=false;delete row.completedAt;}persist(session);renderSession();}else{row.checked=el.checked;persist(session);tick();}}}));
+ content().addEventListener('click',guarded(async e=>{const b=e.target.closest('button');if(!b)return;switch(b.id){case 'kitchen-extra':{readPlan();const name=prompt('Additional dish or task name:');if(name?.trim()){draft.rows.push({label:name.trim(),ids:[],itemId:'',manual:true,include:true,optional:false,quantity:'',methodIndex:0,prep:'',cook:'',rest:'0'});renderPlan();}break;}case 'kitchen-edit-plan':readPlan();editSavedRecipe(draft.recipeId);break;case 'kitchen-edit-current':{const text=prompt('Edit this instruction for this meal only:',session.steps[session.step]||'');if(text!==null&&text.trim()){const next=JSON.parse(JSON.stringify(session));next.steps[next.step]=text.trim();persist(next);renderSession();}break;}case 'kitchen-edit-active':editSavedRecipe(session.recipeId);break;case 'kitchen-simple-start':readPlan();if(!confirmMissingIngredients())break;persist(simpleSession(Date.now()));renderSession();break;case 'kitchen-preview':preview();break;case 'kitchen-start':readPlan();if(!confirmMissingIngredients())break;persist(calculate(draft.rows,draft.mode,draft.ready,draft.buffer,Date.now()));renderSession();break;case 'kitchen-prev':session.step--;persist(session);renderSession();break;case 'kitchen-next':session.step++;persist(session);renderSession();break;case 'kitchen-add-timer':{const name=$('kitchen-timer-name').value,n=$('kitchen-timer-min').value;addTimer(name,n);$('kitchen-timer-name').value='';$('kitchen-timer-min').value='';break;}case 'kitchen-wake':if(wake&&!wake.released){await releaseWake();renderSession();break;}if(!navigator.wakeLock)throw Error('Screen wake lock is unavailable on this device.');wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{const b=$('kitchen-wake');if(b){b.textContent='Keep screen awake: Off';b.setAttribute('aria-pressed','false');}});renderSession();break;case 'kitchen-finish':review();break;case 'kitchen-return':renderSession();break;case 'kitchen-confirm-finish':await finish();break;case 'kitchen-skip-finish':await finish(true);break;case 'kitchen-log-leftovers':openLeftoverEditor({name:lastMealName,returnScreen:'kitchen'});break;case 'kitchen-undo':if(lastReceipt&&confirm('Undo these inventory deductions?')){lastReceipt=await transactReceipt(lastReceipt.id,[],true);renderFinished();await refreshApp();}break;case 'kitchen-restock':if(lastReceipt&&!lastReceipt.undone){for(const c of lastReceipt.changes.filter(c=>c.after===0)){const current=await getRecord('items',c.id);if(current&&quantityInfo(current)?.count===0)await addToShoppingList(c.id);}await refreshApp();b.textContent='Added to shopping list';b.disabled=true;}break;case 'kitchen-discard':if(confirm('Discard this session and its timers? Inventory will not change.')){localStorage.removeItem(key);session=null;await releaseWake();renderSession();}break;default:if(b.dataset.completeTask!==undefined){const t=session.tasks[Number(b.dataset.completeTask)];if(t&&taskReady(t)&&confirm('Mark '+t.label+' ready without starting a timer?')){completeTask(t);persist(session);renderSession();}}else if(b.dataset.startTask!==undefined){const t=session.tasks[Number(b.dataset.startTask)];if(t&&taskReady(t))addTimer(t.label,t.minutes,t);}else if(b.dataset.timerAction){const i=Number(b.dataset.index),t=session.timers[i],now=Date.now();switch(b.dataset.timerAction){case 'complete':if(!completeTimerAt(i,now))return;break;case 'pause':if(t.paused===null)t.paused=remaining(t,now);else{t.end=now+t.paused;t.paused=null;}break;case 'plus':case 'minus':{const ms=Math.max(0,remaining(t,now)+(b.dataset.timerAction==='plus'?60000:-60000));if(t.paused!==null)t.paused=ms;else t.end=now+ms;if(ms>0)t.announced=false;break;}case 'remove':{const task=session.tasks.find(x=>x.id===t.taskId);if(task&&t.paused===null&&remaining(t,now)===0){completeTask(task,now,t);}session.timers.splice(i,1);break;}}persist(session);renderSession();}}}));
  setInterval(()=>{tick();if(activeScreen!=='kitchen'&&wake)releaseWake();const b=$('kitchen-global-resume');if(b){b.hidden=!session||activeScreen==='kitchen';$('kitchen-banner').hidden=b.hidden;if(!b.hidden){$('kitchen-banner-title').textContent=session.name+' · Cooking in progress';$('kitchen-banner-timers').innerHTML=session.timers.map(t=>`<div class="banner-timer"><span>${esc(t.name)}</span><strong class="${remaining(t)===0?'timer-expired':''}">${remaining(t)===0?esc(t.action||'Finished'):displayRemaining(remaining(t))}${t.paused!==null&&remaining(t)>0?' (paused)':''}</strong></div>`).join('');}}},500);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
 });

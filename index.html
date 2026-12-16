@@ -62,6 +62,7 @@
             <section class="card">
 
                 <h3>Use It Up</h3>
+                <button type="button" class="secondary-button" data-action="add-leftover">+ Add Leftovers</button>
 
                 <div id="freshness-suggestions">
                     <p>No food freshness data yet.</p>
@@ -133,6 +134,30 @@
 
         </section>
 
+
+        <!-- LEFTOVERS -->
+        <section id="leftover-screen" class="screen" hidden>
+            <h2 id="leftover-editor-title">Add Leftovers</h2>
+            <form id="leftover-form">
+                <label for="leftover-name">Food or meal</label>
+                <input id="leftover-name" type="text" maxlength="200" required placeholder="e.g. Pasta Night">
+                <div class="leftover-fields">
+                    <label>Amount<input id="leftover-quantity" type="number" min="0.01" step="any" required value="1" inputmode="decimal"></label>
+                    <label>Unit<input id="leftover-unit" type="text" maxlength="60" required value="container"></label>
+                </div>
+                <label for="leftover-storage">Stored in</label>
+                <input id="leftover-storage" type="text" list="leftover-storage-options" maxlength="100" required value="Refrigerator">
+                <datalist id="leftover-storage-options"><option value="Refrigerator"></option><option value="Freezer"></option></datalist>
+                <label for="leftover-received">Prepared or received on</label>
+                <input id="leftover-received" type="date" required>
+                <label for="leftover-use-by">Use by (optional)</label>
+                <input id="leftover-use-by" type="date">
+                <p class="muted">Enter your own use-by date if known. A date is a reminder, not a food safety guarantee.</p>
+                <button type="submit" class="primary-button" id="leftover-save">Save Leftovers</button>
+                <button type="button" class="secondary-button" id="leftover-cancel">Cancel</button>
+                <p id="leftover-message" role="status" aria-live="polite"></p>
+            </form>
+        </section>
 
         <!-- SHOPPING SCREEN -->
 
@@ -298,6 +323,7 @@
     <p class="muted">Tap an ingredient to review its match, create items, or edit details. Repeated ingredients share the same inventory match, with separate amounts. No timers are inferred.</p>
     <div id="import-review-rows"></div>
     <details class="compact-section"><summary>Original instructions</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
+    <div id="import-step-review"></div>
     <p id="import-message" role="status" aria-live="polite"></p>
     <button type="submit" class="primary-button">Save Imported Recipe</button>
     <button type="button" class="secondary-button" id="import-back">Back to pasted text</button>
@@ -315,7 +341,7 @@
     <p id="recipe-reorder-status" class="muted" role="status" aria-live="polite"></p>
     <div id="recipe-editor-ingredients"></div>
     <button type="button" class="secondary-button" id="recipe-add-group">+ Add Ingredient Group</button>
-    <details class="compact-section"><summary>Cooking instructions</summary><label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea></details>
+    <details class="compact-section"><summary>Cooking instructions</summary><label for="recipe-instructions">Instructions (one step per line)</label><textarea id="recipe-instructions" rows="6"></textarea><button type="button" class="secondary-button" id="recipe-analyze-steps">Review cooking steps and timers</button><div id="recipe-step-review"></div></details>
     <details class="compact-section"><summary>Equipment</summary><label for="recipe-equipment">Equipment (one per line)</label><textarea id="recipe-equipment"></textarea></details>
     <details class="compact-section"><summary>Additional details</summary><label for="recipe-description">Description</label><textarea id="recipe-description"></textarea><label for="recipe-source">Source link (optional)</label><input id="recipe-source" type="url" placeholder="https://..."><label for="recipe-notes">Notes</label><textarea id="recipe-notes"></textarea></details>
     <button type="submit" class="primary-button">Save Recipe</button>
@@ -431,6 +457,7 @@
                  hidden>
 
             <h2>Quick Add</h2>
+            <button type="button" class="secondary-button" data-action="add-leftover">+ Add Leftovers</button>
 
             <form id="add-item-form">
 
@@ -779,7 +806,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.4.7</p>
+<p>Home Shopping — Version 0.5.0</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>
