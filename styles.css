@@ -1255,3 +1255,18 @@ body:has(#kitchen-screen:not([hidden]) #kitchen-timers) #app-content {padding-to
 #barcode-result button{display:block;width:100%;margin:.5rem 0}
 #barcode-result input,#barcode-result select{margin:.45rem 0}
 .barcode-lookup{display:inline-block;margin:.65rem 0;color:var(--accent,#a5c9b4);text-decoration:underline}
+
+/* Hands-free scanning and product confirmation. */
+#barcode-message{margin:.65rem 0;font-weight:600;min-height:1.45em}
+#barcode-message:empty{min-height:0;margin:0}
+#barcode-message.barcode-captured{color:var(--success,#8dd4b0)}
+#barcode-result{overflow-wrap:anywhere}
+#barcode-manual-panel{margin:1rem 0}
+#barcode-manual-panel form{margin:.75rem 0 0}
+.barcode-privacy{font-size:.85rem;margin:.75rem 0}
+.barcode-product{padding:0 0 .8rem;border-bottom:1px solid var(--border);margin:0 0 .8rem}
+.barcode-product h3{margin:.25rem 0}
+.barcode-product .barcode-attribution{font-size:.8rem;color:var(--text-secondary);margin:.5rem 0}
+.barcode-product .barcode-attribution a{color:inherit;text-decoration:underline}
+.barcode-match-row{margin:.5rem 0 .8rem}
+.barcode-match-row p{margin:.25rem 0}

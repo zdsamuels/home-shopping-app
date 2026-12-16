@@ -228,8 +228,12 @@
                 </div>
                 <button type="button" class="secondary-button" id="barcode-camera-stop">Stop camera</button>
             </div>
+            <p id="barcode-message" role="status" aria-live="polite" class="muted"></p>
+            <div id="barcode-result" class="card" hidden></div>
+            <details id="barcode-manual-panel" class="compact-section">
+                <summary>Enter barcode manually</summary>
             <form id="barcode-lookup-form">
-                <label for="barcode-number">Or enter barcode digits</label>
+                <label for="barcode-number">Barcode digits</label>
                 <input id="barcode-number" type="text" inputmode="numeric" autocomplete="off" maxlength="32" placeholder="All digits, including leading zeros" required>
                 <details class="compact-section"><summary>Barcode format</summary>
                     <label for="barcode-format">Format (UPC-E is the compressed 8-digit UPC)</label>
@@ -240,8 +244,8 @@
                 </details>
                 <button type="submit" class="secondary-button">Find item</button>
             </form>
-            <p id="barcode-message" role="status" aria-live="polite" class="muted"></p>
-            <div id="barcode-result" class="card" hidden></div>
+            </details>
+            <p class="muted barcode-privacy">Camera scans stay on this device. Unrecognized codes are checked online with Open Food Facts when connected.</p>
             <button type="button" class="secondary-button" id="barcode-back">Back</button>
         </section>
 
@@ -971,7 +975,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.6.3</p>
+<p>Home Shopping — Version 0.6.4</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

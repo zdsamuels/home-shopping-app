@@ -225,6 +225,33 @@ function saveRecord(storeName, record) {
     });
 }
 
+// Confirm a barcode against the latest committed item, without overwriting stock,
+// shopping information, or other fields edited while the lookup was in flight.
+function linkProductBarcode(id,raw){
+    const code=normalizeProductBarcode(raw);
+    if(!code)return Promise.reject(Error("Invalid barcode. Scan again."));
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction("items","readwrite"),store=tx.objectStore("items");
+        let result=null,changed=false,failure;
+        const req=store.getAll();
+        req.onsuccess=()=>{
+            try{
+                const item=req.result.find(i=>i.id===id);
+                if(!item)throw Error("This item no longer exists. Scan again.");
+                const barcodes=mergeProductBarcodes(itemProductBarcodes(item),[code]);
+                const updated={...item,barcodes};
+                assertBarcodeOwnership(updated,req.result);
+                if(itemProductBarcodes(item).some(x=>barcodeKey(x)===barcodeKey(code))){result=item;return;}
+                result={...updated,updatedAt:new Date().toISOString()};
+                store.put(result);changed=true;
+            }catch(e){failure=e;tx.abort();}
+        };
+        tx.oncomplete=()=>{if(changed)window.cloudLocalChanged?.();resolve(result);};
+        tx.onerror=()=>reject(tx.error);
+        tx.onabort=()=>reject(failure||tx.error);
+    });
+}
+
 // Atomic quantity buttons: concurrent taps read the latest committed count.
 function changeTrackedQuantity(id,delta){
     if(![1,-1].includes(delta))return Promise.resolve(null);

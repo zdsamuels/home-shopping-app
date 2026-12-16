@@ -1,4 +1,4 @@
-/* Offline grocery barcode recognition. No frames, images or inventory data leave the device.
+/* Local grocery barcode recognition. Only an unlinked code is sent to the product lookup service.
    Retail UPC-A, UPC-E, EAN-8 and EAN-13; GTIN-14 is accepted manually. */
 function gtinChecksumValid(code){
     if(typeof code!=="string"||!/^\d+$/.test(code)||![8,12,13,14].includes(code.length)||/^0+$/.test(code))return false;
@@ -172,6 +172,75 @@ function decodeBarcodeFrame(image){
     return [...votes].filter(([,n])=>n>=2).map(([code])=>code);
 }
 
+// Product lookup uses the public, read-only Open Food Facts v3 endpoint.
+// Keep catalog results in temporary memory; inventory remains independent.
+function catalogText(value,max=180){
+    return typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,max):"";
+}
+function catalogProduct(payload,code){
+    if(!payload||payload.status==="failure"||payload.status===0||!payload.product)return null;
+    const p=payload.product,returned=String(p.code||payload.code||"");
+    if(!barcodeKey(returned)||barcodeKey(returned)!==barcodeKey(code))return null;
+    const name=catalogText(p.product_name_en)||catalogText(p.product_name);
+    if(!name)return null;
+    return {name,brand:catalogText(p.brands,100),size:catalogText(p.quantity,60),generic:catalogText(p.generic_name_en)||catalogText(p.generic_name),code};
+}
+function catalogWords(value){
+    return String(value||"").normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+}
+function catalogSuggestions(product,items){
+    if(!product)return [];
+    let name=catalogWords(product.name),generic=catalogWords(product.generic);
+    // Strip a leading or trailing listed brand, never arbitrary adjectives.
+    for(const b of product.brand.split(",")){
+        const brand=catalogWords(b);if(!brand)continue;
+        if(name.startsWith(brand+" "))name=name.slice(brand.length+1);
+        if(name.endsWith(" "+brand))name=name.slice(0,-brand.length-1);
+    }
+    // Only remove a trailing package size if it is explicit in the returned data.
+    const size=catalogWords(product.size);
+    if(size&&name.endsWith(" "+size))name=name.slice(0,-size.length-1);
+    const ranked=items.map(item=>{
+        const key=catalogWords(item.name);
+        if(!key)return {item,score:0};
+        const exact=key===name||key===catalogWords(product.name);
+        const phrase=key.length>=4&&(" "+name+" ").includes(" "+key+" ");
+        // A generic category alone must not outrank a specific name.
+        const score=exact?100:phrase?50+Math.min(25,key.split(" ").length*5):generic===key&&key.length>=4?35:0;
+        return {item,score};
+    }).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.item.name.localeCompare(b.item.name));
+    const best=ranked[0]?.score||0;
+    return ranked.filter(x=>best===100?x.score===100:best>=50?x.score>=50:true).slice(0,3);
+}
+const catalogCache=new Map();
+let catalogLastRequest=0;
+async function fetchCatalogProduct(code,signal){
+    if(!barcodeKey(code))return {state:"missing"};
+    if(navigator.onLine===false||typeof fetch!=="function")return {state:"offline"};
+    const key=barcodeKey(code),cached=catalogCache.get(key);
+    if(cached&&Date.now()-cached.time<600000)return cached.result;
+    // At most one new lookup per second; local and cached matches never use the network.
+    if(catalogLastRequest&&Date.now()-catalogLastRequest<1000)return {state:"wait"};
+    catalogLastRequest=Date.now();
+    const url="https://world.openfoodfacts.org/api/v3/product/"+encodeURIComponent(code)+".json?fields=code,product_name,product_name_en,generic_name,generic_name_en,brands,quantity&lc=en&app_name=HomeShopping&app_version=0.6.4";
+    const options={method:"GET",credentials:"omit",referrerPolicy:"no-referrer",signal,headers:{"Accept":"application/json","User-Agent":"HomeShopping/0.6.4 ("+(typeof location!=="undefined"?location.origin:"Home Shopping web app")+")"}};
+    let response;
+    try{
+        response=await fetch(url,options);
+    }catch(e){
+        // Some browsers disallow a custom User-Agent or its CORS preflight.
+        // The query still identifies the app; do not retry on abort or HTTP errors.
+        if(signal?.aborted||!(e instanceof TypeError))throw e;
+        response=await fetch(url,{...options,headers:{"Accept":"application/json"}});
+    }
+    if(response.status===429)return {state:"limited"};
+    if(response.status!==404&&!response.ok)return {state:"error"};
+    const product=response.status===404?null:catalogProduct(await response.json(),code);
+    const result=product?{state:"found",product}:{state:"missing"};
+    if(catalogCache.size>=50)catalogCache.delete(catalogCache.keys().next().value);
+    catalogCache.set(key,{result,time:Date.now()});return result;
+}
+
 // Scanner UI: camera is opened only on request and closed on navigation,
 // backgrounding, cancellation, a successful read or a permission race.
 (() => {
@@ -179,21 +248,26 @@ function decodeBarcodeFrame(image){
 const $=id=>document.getElementById(id);
 const nativeFormats=["ean_13","ean_8","upc_a","upc_e"];
 let returnScreen="inventory",selected=null,stream=null,generation=0,timer=null,detector=null,canvas=null,lastCode=null,streak=0,startedAt=0,working=false;
-function message(value){$("barcode-message").textContent=value;}
-function clearResult(){selected=null;$("barcode-result").hidden=true;$("barcode-result").replaceChildren();}
+let lookupController=null,lookupToken=0,lookupResult=null;
+function cancelLookup(){lookupToken++;if(lookupController){lookupController.abort();lookupController=null;}}
+function setManual(open){$("barcode-manual-panel").open=open;}
+function captureMessage(value){message(value);$("barcode-message").className="muted barcode-captured";}
+function message(value){$("barcode-message").className="muted";$("barcode-message").textContent=value;}
+function clearResult(){cancelLookup();lookupResult=null;selected=null;$("barcode-result").hidden=true;$("barcode-result").replaceChildren();}
 function stopScanner(){
     generation++;clearTimeout(timer);timer=null;
     if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
     const video=$("barcode-video");
     if(video){video.pause();video.srcObject=null;}
-    $("barcode-camera-area").hidden=true;$("barcode-camera-start").disabled=false;
-    detector=null;canvas=null;lastCode=null;streak=0;working=false;
+    $("barcode-camera-area").hidden=true;$("barcode-camera-start").disabled=false;$("barcode-camera-start").textContent=selected?"Scan another barcode":"Start camera";
+    detector=null;canvas=null;lastCode=null;streak=0;
 }
-window.barcodeScreenChanged=name=>{if(name!=="barcode"&&(stream||$("barcode-camera-start")?.disabled))stopScanner();};
+window.barcodeScreenChanged=name=>{if(name!=="barcode"){cancelLookup();if(stream||$("barcode-camera-start")?.disabled)stopScanner();}};
 function openScanner(){
     returnScreen=activeScreen;stopScanner();clearResult();
     $("barcode-number").value="";$("barcode-format").value="auto";
-    message("");showScreen("barcode");
+    message("");setManual(false);showScreen("barcode");
+    return startScanner();
 }
 function renderResult(){
     if(!selected)return;
@@ -201,9 +275,9 @@ function renderResult(){
     panel.hidden=false;panel.replaceChildren();
     const heading=document.createElement("h3");heading.textContent=matches.length===1?matches[0].name:matches.length>1?"Conflicting saved matches":"New barcode";panel.append(heading);
     const info=document.createElement("p");info.className="muted";info.textContent="Barcode: "+code;panel.append(info);
-    const button=(label,handler,primary=false)=>{
+    const button=(label,handler,primary=false,parent=panel)=>{
         const b=document.createElement("button");b.type="button";b.className=primary?"primary-button":"secondary-button";b.textContent=label;
-        b.addEventListener("click",async()=>{if(working)return;working=true;b.disabled=true;try{await handler();}catch(e){console.error(e);message(e.message||"Unable to complete barcode action.");}finally{working=false;b.disabled=false;}});panel.append(b);return b;
+        b.addEventListener("click",async()=>{if(working)return;working=true;b.disabled=true;try{await handler();}catch(e){console.error(e);message(e.message||"Unable to complete barcode action.");}finally{working=false;b.disabled=false;}});parent.append(b);return b;
     };
     if(matches.length){
         if(matches.length>1){
@@ -219,6 +293,7 @@ function renderResult(){
             }).disabled=appShoppingList.some(x=>x.itemId===item.id);
         }
     }else{
+        const productArea=document.createElement("div");productArea.id="barcode-product-area";productArea.className="barcode-product";panel.append(productArea);
         const description=document.createElement("p");description.textContent="Link this package to an item you already track, or create a new item.";panel.append(description);
         const search=document.createElement("input");search.type="search";search.placeholder="Search existing items";search.setAttribute("aria-label","Search existing items");panel.append(search);
         const choice=document.createElement("select");choice.setAttribute("aria-label","Existing item");panel.append(choice);
@@ -233,9 +308,58 @@ function renderResult(){
             link.disabled=true;
         };
         search.addEventListener("input",populate);choice.addEventListener("change",()=>{link.disabled=!choice.value;});populate();
-        button("Create new item",()=>openBarcodeAdd(code));
-        const lookup=document.createElement("a");lookup.href="https://world.openfoodfacts.org/product/"+encodeURIComponent(code);lookup.target="_blank";lookup.rel="noopener noreferrer";lookup.textContent="Look up food product online (Open Food Facts)";lookup.className="barcode-lookup";panel.append(lookup);
+        button("Create new item",()=>openBarcodeAdd(code,lookupResult?.product?.name));
+        const lookup=document.createElement("a");lookup.href="https://world.openfoodfacts.org/product/"+encodeURIComponent(code);lookup.target="_blank";lookup.rel="noopener noreferrer";lookup.textContent="View product on Open Food Facts";lookup.className="barcode-lookup";panel.append(lookup);
+        renderCatalogArea(productArea,button,code);
+        if(!lookupResult)lookupProduct(code,productArea,button);
     }
+}
+function renderCatalogArea(area,button,code){
+    area.replaceChildren();
+    const addText=(tag,value,cls="")=>{const el=document.createElement(tag);el.textContent=value;el.className=cls;area.append(el);return el;};
+    const state=lookupResult?.state||"loading";
+    if(state==="found"){
+        const p=lookupResult.product;addText("h3",p.name);
+        const metadata=[p.brand,p.size].filter(Boolean).join(" · ");if(metadata)addText("p",metadata,"muted");
+        const suggestions=catalogSuggestions(p,appItems);
+        if(suggestions.length){
+            addText("p","Suggested inventory match"+(suggestions.length>1?"es":""),"muted");
+            for(const {item} of suggestions){
+                const row=document.createElement("div");row.className="barcode-match-row";area.append(row);
+                const q=quantityInfo(item),detail=document.createElement("p");
+                detail.className="muted";detail.textContent=[statusLabel(inventoryFor(item.id)?.status),q?String(q.count)+" "+(q.unit||"units")+(q.kind==="spare"?" spare":""):"Quantity not tracked",item.storage||""].filter(Boolean).join(" · ");row.append(detail);
+                button("Confirm "+item.name,async()=>{
+                    await linkProductBarcode(item.id,code);
+                    await refreshApp();
+                    if(activeScreen==="barcode"&&selected===code){renderResult();captureMessage("Linked to "+item.name+". Ready to scan another.");}
+                },true,row);
+            }
+        }else addText("p","No clear inventory match. Choose an existing item or create a new one.","muted");
+        const credit=addText("p","Product data: ","barcode-attribution");
+        const source=document.createElement("a");source.href="https://world.openfoodfacts.org/product/"+encodeURIComponent(code);source.textContent="Open Food Facts";source.target="_blank";source.rel="noopener noreferrer";credit.append(source);
+        const license=document.createElement("a");license.href="https://opendatacommons.org/licenses/odbl/1-0/";license.textContent=" (ODbL)";license.target="_blank";license.rel="noopener noreferrer";credit.append(license);
+        addText("p","Confirm against the package.","muted");
+    }else{
+        const messages={loading:"Looking up product…",offline:"Offline — link it manually, or try again when online.",missing:"No product name found online. You can still link it manually.",limited:"Product lookup is busy. Try again later or link manually.",wait:"Please wait a moment before another online lookup.",error:"Could not reach the product database. Link it manually or retry."};
+        addText("p",messages[state]||messages.error,"muted");
+        if(["offline","error","limited","wait"].includes(state))button("Retry product lookup",()=>lookupProduct(code,area,button),false,area);
+    }
+}
+async function lookupProduct(code,area,button){
+    cancelLookup();const token=lookupToken;
+    lookupResult={state:"loading"};renderCatalogArea(area,button,code);
+    const controller=new AbortController();lookupController=controller;
+    // A stalled response must not block manual linking. Abort when the scan changes.
+    const deadline=setTimeout(()=>controller.abort(),8000);
+    let result;
+    try{result=await fetchCatalogProduct(code,controller.signal);}
+    catch{result={state:"error"};}
+    finally{clearTimeout(deadline);}
+    if(token!==lookupToken||activeScreen!=="barcode"||selected!==code)return;
+    lookupController=null;lookupResult=result;
+    // Local data can have changed during the lookup (including a cloud pull).
+    if(matchingBarcodeItems(code,appItems).length)renderResult();
+    else renderCatalogArea(area,button,code);
 }
 async function editMatched(id,code=null){
     if(!appItems.some(item=>item.id===id))throw Error("This item no longer exists. Scan again.");
@@ -247,7 +371,7 @@ async function editMatched(id,code=null){
         $("edit-barcode-panel").open=true;
     }
 }
-async function openBarcodeAdd(code){
+async function openBarcodeAdd(code,suggestedName=""){
     const previous=readBarcodeList($("add-barcodes").value);
     const draftName=$("item-name").value.trim();
     const hasOtherCode=previous.length&&!previous.some(x=>barcodeKey(x)===barcodeKey(code));
@@ -261,17 +385,21 @@ async function openBarcodeAdd(code){
     storageSelect.replaceChildren(new Option("Unassigned",""),...locations.map(name=>new Option(name,name)));
     storageSelect.value=locations.includes(previousLocation)?previousLocation:"";
     $("add-barcodes").value=mergeProductBarcodes(previous,[code]).join("\n");$("add-barcode-panel").open=true;
+    if(!draftName&&suggestedName)$("item-name").value=suggestedName;
     showScreen("add");$("item-name").focus();
 }
-function accept(raw,format="auto"){
+function accept(raw,format="auto",camera=false){
     const code=normalizeProductBarcode(raw,format);
-    if(!code){clearResult();message("That barcode is incomplete or has an invalid check digit. Check the digits and format.");return false;}
-    stopScanner();selected=code;$("barcode-number").value=code;$("barcode-format").value="auto";
-    renderResult();message("Barcode ready. Confirm the matching item.");return true;
+    if(!code){clearResult();setManual(true);message("That barcode is incomplete or has an invalid check digit. Check the digits and format.");return false;}
+    stopScanner();clearResult();selected=code;$("barcode-number").value=code;$("barcode-format").value="auto";
+    $("barcode-camera-start").textContent="Scan another barcode";
+    if(camera){setManual(false);try{navigator.vibrate?.(60);}catch{}}
+    renderResult();captureMessage((camera?"✓ Barcode captured automatically. ":"✓ Barcode accepted. ")+(matchingBarcodeItems(code,appItems).length?"Saved match found.":"Review the item below."));
+    return true;
 }
 async function detectionLoop(token){
     if(token!==generation||!stream)return;
-    if(Date.now()-startedAt>60000){stopScanner();message("Camera stopped after a minute. Restart it or enter the number.");return;}
+    if(Date.now()-startedAt>60000){stopScanner();setManual(true);message("Camera stopped after a minute. Restart it or enter the number.");return;}
     const video=$("barcode-video");let codes=[];
     try{
         if(video.readyState>=2&&video.videoWidth>0){
@@ -290,22 +418,28 @@ async function detectionLoop(token){
             if(unique.length===1){
                 const code=unique[0],key=barcodeKey(code);
                 streak=lastCode===key?streak+1:1;lastCode=key;
-                if(streak>=2){accept(code);return;}
-                message("Hold steady…");
+                if(streak>=2){accept(code,"auto",true);return;}
+                message("Barcode detected — hold steady…");
             }else{lastCode=null;streak=0;message(unique.length?"Aim at one barcode at a time.":"Fill the guide with the whole barcode, including the blank edges.");}
         }
     }catch(e){console.warn("Barcode frame not readable",e);}
     if(token===generation)timer=setTimeout(()=>detectionLoop(token),240);
 }
 async function startScanner(){
-    stopScanner();clearResult();
-    if(!navigator.mediaDevices?.getUserMedia||window.isSecureContext===false){message("Camera access needs a supported browser on HTTPS or localhost. Enter the barcode below instead.");return;}
+    if(working)return;
+    stopScanner();clearResult();setManual(false);
+    $("barcode-camera-start").textContent="Start camera";
+    if(!navigator.mediaDevices?.getUserMedia||window.isSecureContext===false){setManual(true);message("Camera access needs a supported browser on HTTPS or localhost. Enter the barcode below instead.");return;}
     const token=generation;$("barcode-camera-start").disabled=true;message("Waiting for camera permission…");
     try{
         const next=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
         if(token!==generation||activeScreen!=="barcode"||document.hidden){next.getTracks().forEach(t=>t.stop());return;}
         stream=next;
-        for(const track of next.getVideoTracks())track.addEventListener("ended",()=>{if(token===generation){stopScanner();message("Camera disconnected. Restart it or enter the number.");}},{once:true});
+        $("barcode-camera-start").textContent="Camera active — automatic scan";
+        // Request continuous autofocus if the device exposes it. Otherwise retain camera defaults.
+        const focusingTrack=next.getVideoTracks()[0];
+        try{if(focusingTrack?.getCapabilities?.().focusMode?.includes("continuous"))focusingTrack.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});}catch{}
+        for(const track of next.getVideoTracks())track.addEventListener("ended",()=>{if(token===generation){stopScanner();setManual(true);message("Camera disconnected. Restart it or enter the number.");}},{once:true});
         const video=$("barcode-video");video.srcObject=stream;$("barcode-camera-area").hidden=false;
         await video.play();if(token!==generation)return;
         if(typeof window.BarcodeDetector==="function"){
@@ -317,21 +451,23 @@ async function startScanner(){
             }catch{detector=null;}
         }
         if(token!==generation)return;
-        startedAt=Date.now();message("Point the camera at one barcode.");detectionLoop(token);
+        startedAt=Date.now();message("Line up one barcode. It will capture automatically.");detectionLoop(token);
     }catch(e){
         if(token!==generation)return;
-        stopScanner();message(e?.name==="NotAllowedError"?"Camera permission was denied. Enable camera access or enter the barcode below.":"Couldn't open the camera. Enter the barcode below.");
+        stopScanner();setManual(true);message(e?.name==="NotAllowedError"?"Camera permission was denied. Enable camera access or enter the barcode below.":"Couldn't open the camera. Enter the barcode below.");
     }
 }
 document.addEventListener("DOMContentLoaded",()=>{
     document.querySelectorAll("[data-open-barcode]").forEach(b=>b.addEventListener("click",openScanner));
     $("barcode-camera-start").addEventListener("click",startScanner);
-    $("barcode-camera-stop").addEventListener("click",()=>{stopScanner();message("Camera stopped. Enter a barcode or restart.");});
+    $("barcode-camera-stop").addEventListener("click",()=>{stopScanner();setManual(true);message("Camera stopped. Enter a barcode or restart.");});
     $("barcode-lookup-form").addEventListener("submit",e=>{e.preventDefault();accept($("barcode-number").value,$("barcode-format").value);});
     $("barcode-number").addEventListener("input",()=>{clearResult();stopScanner();message("");});
     $("barcode-format").addEventListener("change",()=>{clearResult();stopScanner();message("");});
     $("barcode-back").addEventListener("click",()=>{stopScanner();showScreen(returnScreen);});
-    document.addEventListener("visibilitychange",()=>{if(document.hidden&&activeScreen==="barcode"){stopScanner();message("Camera stopped while the app was in the background. Restart when ready.");}});
-    window.addEventListener("pagehide",stopScanner);
+    document.addEventListener("visibilitychange",()=>{if(document.hidden&&activeScreen==="barcode"){
+        if(stream||$("barcode-camera-start").disabled){stopScanner();setManual(true);message("Camera stopped while the app was in the background. Restart when ready.");}
+    }});
+    window.addEventListener("pagehide",()=>{stopScanner();cancelLookup();});
 });
 })();
