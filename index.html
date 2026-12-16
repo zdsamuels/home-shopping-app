@@ -48,7 +48,7 @@
     <!-- MAIN CONTENT -->
 
     <main id="app-content">
-<section class="card" id="kitchen-banner" hidden aria-label="Cooking in progress"><strong id="kitchen-banner-title"></strong><div id="kitchen-banner-timers"></div><button type="button" class="primary-button" id="kitchen-global-resume">Return to Cooking</button></section>
+<section class="card" id="kitchen-banner" hidden aria-label="Cooking in progress"><strong id="kitchen-banner-title"></strong><div id="kitchen-banner-timers"></div><p id="kitchen-banner-next" class="muted"></p><button type="button" class="primary-button" id="kitchen-global-resume">Return to Cooking</button></section>
 
 
         <!-- HOME SCREEN -->
@@ -152,6 +152,8 @@
                 <input id="leftover-received" type="date" required>
                 <label for="leftover-use-by">Use by (optional)</label>
                 <input id="leftover-use-by" type="date">
+                <button type="button" class="secondary-button" id="leftover-guide">Set 3-day fridge review reminder</button>
+                <p class="muted">For a cooked meal when you know the actual preparation date and it has been promptly chilled and kept at 40°F (4°C) or below. <a href="https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts" target="_blank" rel="noopener noreferrer">Storage chart</a> · <a href="https://ask.fsis.usda.gov/article/How-do-I-handle-leftovers-safely" target="_blank" rel="noopener noreferrer">Leftover guidance</a></p>
                 <p class="muted">Enter your own use-by date if known. A date is a reminder, not a food safety guarantee.</p>
                 <button type="submit" class="primary-button" id="leftover-save">Save Leftovers</button>
                 <button type="button" class="secondary-button" id="leftover-cancel">Cancel</button>
@@ -178,6 +180,21 @@
 
             </button>
 
+            <div id="shopping-bag-summary" hidden>
+                <p id="shopping-bag-estimate" class="bag-estimate" role="status"></p>
+                <details id="shopping-bag-options" class="compact-section">
+                    <summary>Bag estimate settings</summary>
+                    <label for="shopping-bag-capacity">Reusable bag size</label>
+                    <select id="shopping-bag-capacity">
+                        <option value="5">Small (about 5 regular items)</option>
+                        <option value="8">Standard (about 8 regular items)</option>
+                        <option value="12">Large (about 12 regular items)</option>
+                    </select>
+                    <p class="muted" id="shopping-bag-explanation"></p>
+                    <p class="muted">Change an item's size in Add / Edit Item. Use “Carry separately” for bulky purchases.</p>
+                </details>
+            </div>
+
             <div id="shopping-list">
 
                 <p>Your shopping list is empty.</p>
@@ -186,6 +203,18 @@
 
         </section>
 
+
+        <section id="checkout-screen" class="screen" hidden>
+            <h2>Review purchases</h2>
+            <p id="checkout-summary" class="muted"></p>
+            <form id="checkout-form">
+                <div id="checkout-items"></div>
+                <p class="muted">Unchecked items stay on your shopping list. Tracked purchases are marked Good; counts only change if you enter a new amount.</p>
+                <p id="checkout-message" role="status" aria-live="polite"></p>
+                <button type="submit" class="primary-button" id="checkout-save">Confirm purchases</button>
+                <button type="button" class="secondary-button" id="checkout-cancel">Back to shopping</button>
+            </form>
+        </section>
 
         <!-- INVENTORY SCREEN -->
 
@@ -236,6 +265,7 @@
         <option value="name">Alphabetical</option>
         <option value="location">Storage location</option>
         <option value="status">Restocking priority</option>
+        <option value="freshness">Freshness priority</option>
     </select>
 
     <button type="button"
@@ -277,6 +307,25 @@
         </section>
 
 
+        <section id="recipe-share-screen" class="screen" hidden>
+            <h2>Share recipe</h2>
+            <p class="muted">Review the recipe below before sharing. Inventory status, amounts on hand, aisle and storage locations, and private recipe notes are excluded.</p>
+            <div class="recipe-share-actions">
+                <button type="button" class="primary-button" id="recipe-share-native" hidden>Share…</button>
+                <button type="button" class="secondary-button" id="recipe-share-copy">Copy recipe</button>
+                <button type="button" class="secondary-button" id="recipe-share-print">Print / Save PDF</button>
+            </div>
+            <p id="recipe-share-message" class="muted" role="status" aria-live="polite"></p>
+            <article id="recipe-share-preview" class="recipe-share-document" aria-label="Recipe preview"></article>
+            <details class="compact-section" id="recipe-share-text-options">
+                <summary>Plain text &amp; download</summary>
+                <label for="recipe-share-text">Recipe text</label>
+                <textarea id="recipe-share-text" rows="8" readonly></textarea>
+                <button type="button" class="secondary-button" id="recipe-share-download">Download text file</button>
+            </details>
+            <button type="button" class="secondary-button" data-screen="recipes">Back to Recipes</button>
+        </section>
+
         <!-- ITEM DATABASE SCREEN -->
 
         <section id="items-screen"
@@ -311,6 +360,19 @@
   <h2>Import Recipe</h2>
   <p class="muted">Paste the original recipe. Nothing is saved until you review and confirm.</p>
   <form id="recipe-import-paste">
+    <details class="compact-section" id="import-whole-panel">
+      <summary>Paste the whole recipe</summary>
+      <label for="import-whole-text">Recipe text</label>
+      <textarea id="import-whole-text" rows="8" maxlength="75000" placeholder="Paste text that includes Ingredients and Instructions headings"></textarea>
+      <button type="button" class="secondary-button" id="import-whole-split">Separate ingredients &amp; instructions</button>
+      <p id="import-whole-message" role="status" aria-live="polite" class="muted"></p>
+      <details class="compact-section" id="import-whole-other-panel" hidden>
+        <summary>Other text (not imported)</summary>
+        <p class="muted">Copy any needed information into the fields below before continuing.</p>
+        <label for="import-whole-other">Unassigned text</label>
+        <textarea id="import-whole-other" rows="5" readonly></textarea>
+      </details>
+    </details>
     <label for="import-title">Recipe name</label><input id="import-title" required maxlength="200">
     <label for="import-source">Original recipe link (optional)</label><input id="import-source" type="url" placeholder="https://...">
     <label for="import-ingredients">Ingredients (one per line)</label><textarea id="import-ingredients" rows="7" required maxlength="20000" placeholder="2 cups pasta sauce&#10;1 box spaghetti"></textarea>
@@ -320,7 +382,8 @@
   </form>
   <form id="recipe-import-review" hidden>
     <p id="import-review-title"></p>
-    <p class="muted">Tap an ingredient to review its match, create items, or edit details. Repeated ingredients share the same inventory match, with separate amounts. No timers are inferred.</p>
+    <p class="muted">Tap an ingredient to review its match, create items, or edit details. Repeated ingredients share the same inventory match, with separate amounts. Link the first OR choice to enable its alternatives.</p>
+    <p id="import-review-summary" class="muted" role="status" aria-live="polite"></p>
     <div id="import-review-rows"></div>
     <details class="compact-section"><summary>Original instructions</summary><p id="import-instructions-preview" class="recipe-text"></p></details>
     <div id="import-step-review"></div>
@@ -393,15 +456,24 @@
                id="edit-new-storage"
                placeholder="Optional">
 
-        <label for="edit-aisle-picker">Choose a known aisle (optional)</label>
-        <select id="edit-aisle-picker"><option value="">Choose aisle…</option></select>
-        <label for="edit-item-aisle">
-            Aisle or store section
-        </label>
+        <label for="edit-aisle-picker">Aisle or store section (optional)</label>
+        <select id="edit-aisle-picker"><option value="">No aisle assigned</option></select>
+        <div id="edit-aisle-custom" hidden>
+            <label for="edit-item-aisle">Enter aisle number(s) or section(s)</label>
+            <input type="text" id="edit-item-aisle" placeholder="e.g. 9, 13 or Produce">
+        </div>
 
-        <input type="text"
-               id="edit-item-aisle"
-               placeholder="e.g. 9, 13 or Produce">
+        <details class="compact-section" id="edit-shopping-options">
+            <summary>Shopping options</summary>
+            <label for="edit-bag-size">Packing size</label>
+            <select id="edit-bag-size">
+                <option value="auto">Automatic (regular; paper towels separate)</option>
+                <option value="small">Small</option>
+                <option value="regular">Regular</option>
+                <option value="large">Large</option>
+                <option value="carry">Carry separately (no bag)</option>
+            </select>
+        </details>
 
         <label for="edit-item-status">
             Inventory status
@@ -414,6 +486,25 @@
             <option value="unknown">Unknown</option>
         </select>
 
+        <details class="compact-section freshness-editor" id="edit-freshness"><summary>Freshness &amp; food dates (optional)</summary>
+    <label for="edit-fresh-profile">Storage guidance</label>
+    <select id="edit-fresh-profile"><option value="">No automatic storage guidance</option></select>
+    <p class="muted" id="edit-fresh-guide"></p>
+    <label for="edit-fresh-days">Use within this many days after opening (package directions)</label>
+    <input type="number" min="1" max="3650" step="1" inputmode="numeric" id="edit-fresh-days" placeholder="Optional">
+    <label for="edit-fresh-receive-days">Personal reminder: days after buying / receiving</label>
+    <input type="number" min="1" max="3650" step="1" inputmode="numeric" id="edit-fresh-receive-days" placeholder="Optional">
+    <p id="edit-fresh-current" class="muted"></p>
+    <fieldset class="freshness-date-fields" id="edit-fresh-dates">
+      <legend>Oldest stock on hand</legend>
+      <label for="edit-fresh-received">Bought / received on</label><input type="date" id="edit-fresh-received">
+      <label for="edit-fresh-opened">Opened / sliced on</label><input type="date" id="edit-fresh-opened">
+      <label for="edit-fresh-date">Package date or personal use-by date</label><input type="date" id="edit-fresh-date">
+      <label for="edit-fresh-source">Source (optional)</label><input type="text" maxlength="100" id="edit-fresh-source" placeholder="e.g. Gift or Purchased">
+      <label id="edit-fresh-review-wrap" class="checkbox-label" hidden><input id="edit-fresh-reviewed" type="checkbox">I checked the oldest stock and confirmed these dates</label>
+    </fieldset>
+    <p class="muted">Dates are reminders, not a safety verdict. Use the earlier applicable date, follow the label, and consider storage and handling. Do not use food if its safety is uncertain. <a href="https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts" target="_blank" rel="noopener noreferrer">Official storage chart</a>.</p>
+    </details>
         <fieldset class="item-extras">
           <legend>Quantity (optional)</legend>
           <label for="edit-count">Amount on hand (blank = not tracked)</label><input type="number" id="edit-count" min="0" step="any" inputmode="decimal">
@@ -495,15 +586,24 @@
        placeholder="Optional">
 
 
-                <label for="add-aisle-picker">Choose a known aisle (optional)</label>
-                <select id="add-aisle-picker"><option value="">Choose aisle…</option></select>
-                <label for="item-aisle">
-                    Aisle or store section (optional)
-                </label>
+                <label for="add-aisle-picker">Aisle or store section (optional)</label>
+                <select id="add-aisle-picker"><option value="">No aisle assigned</option></select>
+                <div id="add-aisle-custom" hidden>
+                    <label for="item-aisle">Enter aisle number(s) or section(s)</label>
+                    <input type="text" id="item-aisle" placeholder="e.g. 9, 13 or Produce">
+                </div>
 
-                <input type="text"
-                       id="item-aisle"
-                       placeholder="e.g. 9 or Dairy">
+                <details class="compact-section" id="add-shopping-options">
+                    <summary>Shopping options</summary>
+                    <label for="add-bag-size">Packing size</label>
+                    <select id="add-bag-size">
+                        <option value="auto">Automatic (regular; paper towels separate)</option>
+                        <option value="small">Small</option>
+                        <option value="regular">Regular</option>
+                        <option value="large">Large</option>
+                        <option value="carry">Carry separately (no bag)</option>
+                    </select>
+                </details>
 
                 <label for="add-destination">
                     Where should this go?
@@ -525,6 +625,25 @@
 
                 </select>
 
+        <details class="compact-section freshness-editor" id="add-freshness"><summary>Freshness &amp; food dates (optional)</summary>
+    <label for="add-fresh-profile">Storage guidance</label>
+    <select id="add-fresh-profile"><option value="">No automatic storage guidance</option></select>
+    <p class="muted" id="add-fresh-guide"></p>
+    <label for="add-fresh-days">Use within this many days after opening (package directions)</label>
+    <input type="number" min="1" max="3650" step="1" inputmode="numeric" id="add-fresh-days" placeholder="Optional">
+    <label for="add-fresh-receive-days">Personal reminder: days after buying / receiving</label>
+    <input type="number" min="1" max="3650" step="1" inputmode="numeric" id="add-fresh-receive-days" placeholder="Optional">
+    
+    <fieldset class="freshness-date-fields" id="add-fresh-dates" hidden disabled>
+      <legend>Oldest stock on hand</legend>
+      <label for="add-fresh-received">Bought / received on</label><input type="date" id="add-fresh-received">
+      <label for="add-fresh-opened">Opened / sliced on</label><input type="date" id="add-fresh-opened">
+      <label for="add-fresh-date">Package date or personal use-by date</label><input type="date" id="add-fresh-date">
+      <label for="add-fresh-source">Source (optional)</label><input type="text" maxlength="100" id="add-fresh-source" placeholder="e.g. Gift or Purchased">
+      
+    </fieldset>
+    <p class="muted">Dates are reminders, not a safety verdict. Use the earlier applicable date, follow the label, and consider storage and handling. Do not use food if its safety is uncertain. <a href="https://www.foodsafety.gov/food-safety-charts/cold-food-storage-charts" target="_blank" rel="noopener noreferrer">Official storage chart</a>.</p>
+    </details>
         <details class="compact-section"><summary>Quantity (optional)</summary>
           <label for="add-count">Amount on hand (blank = not tracked)</label><input type="number" id="add-count" min="0" step="any" inputmode="decimal">
           <label for="add-unit">Unit</label><input id="add-unit" placeholder="e.g. bottles, boxes, rolls">
@@ -712,7 +831,7 @@
 
             <h2>Settings</h2>
 
-<section class="card"><h3>Cooking Alerts</h3><label for="cooking-alert-mode">Timer sound</label><select id="cooking-alert-mode"><option value="both">Chime and spoken announcement</option><option value="chime">Chime only</option><option value="voice">Spoken announcement only</option><option value="silent">Silent (visual only)</option></select><button type="button" class="secondary-button" id="cooking-alert-test">Test alert</button><p id="cooking-alert-status" role="status" class="muted"></p><p class="muted">Keep the app open and test sound on your device. Alerts are not guaranteed with the screen locked or app closed.</p></section>
+<section class="card"><h3>Cooking Alerts</h3><label for="cooking-alert-mode">Timer sound</label><select id="cooking-alert-mode"><option value="both">Chime and spoken announcement</option><option value="chime">Chime only</option><option value="voice">Spoken announcement only</option><option value="silent">Silent (visual only)</option></select><label for="cooking-reminder-mode">Schedule reminders</label><select id="cooking-reminder-mode"><option value="both">On-screen and selected timer sound</option><option value="visual">On-screen only</option><option value="off">Off (schedule still available)</option></select><button type="button" class="secondary-button" id="cooking-alert-test">Test alert</button><p id="cooking-alert-status" role="status" class="muted"></p><p class="muted">Keep the app open and test sound on your device. Alerts are not guaranteed with the screen locked or app closed.</p></section>
 <!-- STORAGE LOCATION MANAGER -->
 
 <section class="card">
@@ -806,7 +925,7 @@
 
                 <h3>About This App</h3>
 
-<p>Home Shopping — Version 0.5.0</p>
+<p>Home Shopping — Version 0.5.9</p>
                 <p>
                     Your information is stored locally on this device. Cloud transfers are optional.
                 </p>

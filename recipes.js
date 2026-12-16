@@ -94,6 +94,121 @@ function cookingSummary(item) {
         return [m.method,time,m.temperature,m.prepMinutes != null ? `prep ${m.prepMinutes} min` : '',m.notes].filter(Boolean).join(' · ');
     }).join('\n');
 }
+// Recipe-specific methods are stored per selected item, never on inventory items.
+function recipeMethodFor(ingredient,itemId) {
+    const methods=Array.isArray(ingredient?.recipeMethods)?ingredient.recipeMethods:[];
+    const profile=methods.find(m=>m&&(m.itemId||null)===(itemId||null));
+    if(!profile)return null;
+    try{return normalizeRecipeMethod(profile,itemId);}catch{return null;}
+}
+function normalizeRecipeMethod(raw,itemId) {
+    if(!raw||typeof raw.method!=='string'||!raw.method.trim())throw Error('Choose a cooking method or enter a custom method name.');
+    const number=(value,label)=>{
+        if(value===null||value===undefined||value==='')return null;
+        if(typeof value!=='number'&&typeof value!=='string')throw Error('Enter a valid '+label+' (0–1440 minutes).');
+        const n=Number(value);
+        if(!Number.isFinite(n)||n<0||n>1440)throw Error('Enter a valid '+label+' (0–1440 minutes).');
+        return n;
+    };
+    const stages=(Array.isArray(raw.stages)?raw.stages:[]).map(stage=>{
+        if(!stage)throw Error('Enter a duration for each cooking stage.');
+        const minutes=number(stage.minutes,'stage duration');
+        if(minutes===null||minutes<0.01)throw Error('Each stage needs a positive duration. Remove unused stages.');
+        return {minutes,label:String(stage.label||'').trim(),temperature:String(stage.temperature||'').trim(),action:String(stage.action||'').trim()};
+    });
+    if(stages.reduce((sum,stage)=>sum+stage.minutes,0)>1440)throw Error('Total stage time must be at most 1440 minutes.');
+    return {itemId:itemId||null,method:raw.method.trim(),prepMinutes:number(raw.prepMinutes,'prep time'),
+        minMinutes:stages.length?null:number(raw.minMinutes,'cook time'),restMinutes:number(raw.restMinutes,'rest time'),
+        temperature:String(raw.temperature||'').trim(),notes:String(raw.notes||'').trim(),stages};
+}
+function recipeMethodSummary(profile) {
+    if(!profile)return '';
+    const cook=profile.stages?.length?profile.stages.reduce((sum,stage)=>sum+stage.minutes,0):profile.minMinutes;
+    return [profile.method,profile.prepMinutes>0?'prep '+profile.prepMinutes+' min':'',cook>0?'cook '+cook+' min':'',
+        profile.stages?.length?profile.stages.length+' stages':'',profile.restMinutes>0?'rest '+profile.restMinutes+' min':''].filter(Boolean).join(' · ');
+}
+function recipeMethodControls(profile, defaults) {
+    const v=profile||{};
+    return `<details class="compact-section recipe-method"><summary>${profile?'Recipe cooking: '+escapeHTML(recipeMethodSummary(profile)):'Cooking method for this recipe'}</summary>
+        <label class="recipe-editor-check"><input type="checkbox" class="recipe-method-enabled" ${profile?'checked':''}>Customize for this recipe</label>
+        <div class="recipe-method-fields" ${profile?'':'hidden'}>
+          ${defaults.length?`<div class="recipe-copy-method"><label>Copy an inventory method (optional)<select class="recipe-method-copy-choice">${defaults.map((m,i)=>`<option value="${i}">${escapeHTML(m.method||'Method '+(i+1))}</option>`).join('')}</select></label><button type="button" class="secondary-button recipe-method-copy">Copy</button></div>`:''}
+          ${cookingPresetHTML(v.method||'')}
+          <div class="kitchen-time-grid">
+          <label>Prep (min)<input type="number" class="recipe-method-prep" min="0" max="1440" step="any" value="${escapeHTML(v.prepMinutes??'')}" placeholder="0"></label>
+          <label>Cook (min)<input type="number" class="recipe-method-cook" min="0" max="1440" step="any" value="${escapeHTML(v.minMinutes??'')}" placeholder="0"></label>
+          <label>Rest (min)<input type="number" class="recipe-method-rest" min="0" max="1440" step="any" value="${escapeHTML(v.restMinutes??'')}" placeholder="0"></label>
+          </div>
+          <details class="compact-section recipe-method-stages"><summary>Cooking stages</summary><p class="muted">Stages replace the total cook time. Each starts when you choose.</p><div class="recipe-stage-list"></div><button type="button" class="secondary-button recipe-stage-add">+ Add stage</button></details>
+          <details class="compact-section"><summary>Temperature &amp; notes</summary><label>Temperature (include unit, optional)<input class="recipe-method-temperature" value="${escapeHTML(v.temperature||'')}"></label><label>Notes<textarea class="recipe-method-notes">${escapeHTML(v.notes||'')}</textarea></label></details>
+          <p class="muted">Only this recipe uses these settings. Blank times create no timer.</p>
+        </div></details>`;
+}
+function appendRecipeStage(panel,stage={}) {
+    const el=document.createElement('div');el.className='recipe-method-stage';
+    el.innerHTML=`<label>Stage name (optional)<input class="recipe-stage-label" value="${escapeHTML(stage.label||'')}" placeholder="e.g. First side or Broil"></label><label>Minutes<input class="recipe-stage-minutes" type="number" min="0.01" max="1440" step="any" value="${escapeHTML(stage.minutes??'')}"></label><label>When timer ends<input class="recipe-stage-action" placeholder="e.g. Flip the chicken" value="${escapeHTML(stage.action||'')}"></label><label>Temperature (optional)<input class="recipe-stage-temperature" value="${escapeHTML(stage.temperature||'')}"></label><button type="button" class="timer-remove">Remove stage</button>`;
+    el.querySelector('button').addEventListener('click',()=>{el.remove();updateRecipeMethodControls(panel);});
+    panel.querySelector('.recipe-stage-list').append(el);
+}
+function updateRecipeMethodControls(panel) {
+    const enabled=panel.querySelector('.recipe-method-enabled').checked,fields=panel.querySelector('.recipe-method-fields');
+    fields.hidden=!enabled;
+    for(const control of fields.querySelectorAll('input,select,textarea,button'))control.disabled=!enabled;
+    const hasStages=!!panel.querySelector('.recipe-method-stage');
+    const cook=panel.querySelector('.recipe-method-cook');
+    cook.disabled=!enabled||hasStages;
+    cook.closest('label').hidden=hasStages;
+    panel.querySelector('.recipe-method-stages > summary').textContent=hasStages?'Cooking stages · '+panel.querySelectorAll('.recipe-method-stage').length:'Cooking stages';
+    const selector=panel.querySelector('.method-preset'),custom=panel.querySelector('.method-name');
+    panel.querySelector('.method-custom-label').hidden=selector.value!=='__custom__';
+    custom.disabled=!enabled||selector.value!=='__custom__';
+    const name=selector.value==='__custom__'?custom.value.trim():selector.value;
+    panel.querySelector('summary').textContent=enabled?(name?'Recipe cooking: '+name:'Recipe cooking: custom'):'Cooking method for this recipe';
+}
+function wireRecipeMethod(row,profile,defaults) {
+    const panel=row.querySelector('.recipe-method');
+    const selector=panel.querySelector('.method-preset'),custom=panel.querySelector('.method-name');
+    const set=(cls,value)=>{panel.querySelector(cls).value=value??'';};
+    const fill=method=>{
+        const name=method.method||'';
+        selector.value=COOKING_PRESETS.includes(name)?name:name?'__custom__':'';
+        custom.value=COOKING_PRESETS.includes(name)?'':name;
+        set('.recipe-method-prep',method.prepMinutes);
+        set('.recipe-method-cook',method.minMinutes??method.maxMinutes);
+        set('.recipe-method-rest',method.restMinutes);
+        set('.recipe-method-temperature',method.temperature);
+        set('.recipe-method-notes',method.notes);
+        panel.querySelector('.recipe-stage-list').replaceChildren();
+        for(const stage of Array.isArray(method.stages)?method.stages:[])appendRecipeStage(panel,stage);
+        updateRecipeMethodControls(panel);
+    };
+    panel.querySelector('.recipe-method-enabled').addEventListener('change',()=>updateRecipeMethodControls(panel));
+    selector.addEventListener('change',()=>{if(selector.value==='__custom__'){custom.value='';updateRecipeMethodControls(panel);custom.focus();}else updateRecipeMethodControls(panel);});
+    custom.addEventListener('input',()=>updateRecipeMethodControls(panel));
+    panel.querySelector('.recipe-method-copy')?.addEventListener('click',()=>{
+        const method=defaults[Number(panel.querySelector('.recipe-method-copy-choice').value)];if(!method)return;
+        const populated=selector.value||panel.querySelector('.recipe-method-stage')||['.recipe-method-prep','.recipe-method-cook','.recipe-method-rest','.recipe-method-temperature','.recipe-method-notes'].some(cls=>panel.querySelector(cls).value!=='');
+        if(populated&&!confirm('Replace the custom settings with a copy of this inventory method? The inventory item itself will not change.'))return;
+        fill(method);
+    });
+    panel.querySelector('.recipe-stage-add').addEventListener('click',()=>{appendRecipeStage(panel);updateRecipeMethodControls(panel);});
+    if(profile)fill(profile);else updateRecipeMethodControls(panel);
+}
+function readRecipeMethod(row) {
+    const panel=row.querySelector('.recipe-method');
+    if(!panel||!panel.querySelector('.recipe-method-enabled').checked)return null;
+    const value=cls=>panel.querySelector(cls).value;
+    const selected=value('.method-preset');
+    try{return normalizeRecipeMethod({method:selected==='__custom__'?value('.method-name'):selected,
+        prepMinutes:value('.recipe-method-prep'),minMinutes:value('.recipe-method-cook'),restMinutes:value('.recipe-method-rest'),
+        temperature:value('.recipe-method-temperature'),notes:value('.recipe-method-notes'),
+        stages:[...panel.querySelectorAll('.recipe-method-stage')].map(el=>({label:el.querySelector('.recipe-stage-label').value,
+            minutes:el.querySelector('.recipe-stage-minutes').value,action:el.querySelector('.recipe-stage-action').value,temperature:el.querySelector('.recipe-stage-temperature').value}))},pickedId(row));}
+    catch(e){panel.open=true;panel.querySelector('.recipe-method-stages').open=true;throw e;}
+}
+function encodedRecipeMethods(rows) {
+    return rows.map(readRecipeMethod).filter(Boolean);
+}
 // All-inclusive sections are stored as separate, ordinary ingredient records.
 // Older app versions therefore still require every member rather than treating them as substitutes.
 function recipeEditorSections(ingredients) {
@@ -113,11 +228,11 @@ function ingredientFields(g={}, prefix='group') {
     return `<label>Recipe quantity (optional)<input class="${prefix}-quantity" value="${v('quantity')}" placeholder="e.g. 1 box"></label>
         <label class="recipe-editor-check"><input type="checkbox" class="${prefix}-optional" ${g.optional?'checked':''}>Optional ingredient</label>
         ${g.importedLine?`<details class="compact-section"><summary>Imported ingredient details</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p><label>Ingredient description<input class="${prefix}-import-label" value="${v('importLabel')||v('name')}"></label><label>Section<input class="${prefix}-import-section" value="${v('importSection')}"></label><label>Preparation / notes<input class="${prefix}-import-preparation" value="${v('importPreparation')}"></label></details>`:''}
-        <details class="compact-section"><summary>Timing options</summary>
+        <details class="compact-section"><summary>Default timing options</summary><p class="muted">Used when the selected ingredient has no recipe-specific method.</p>
         <label>Cooking minutes (blank = item time)<input type="number" min="0" max="1440" step="any" class="${prefix}-cook" value="${v('cookMinutes')}"></label>
         <label>Prep minutes (blank = item time)<input type="number" min="0" max="1440" step="any" class="${prefix}-prep" value="${v('prepMinutes')}"></label>
         <label>Rest minutes<input type="number" min="0" max="1440" step="any" class="${prefix}-rest" value="${v('restMinutes')}"></label>
-        <label class="recipe-editor-check"><input type="checkbox" class="${prefix}-untimed" ${g.untimed?'checked':''}>No timer needed</label></details>`;
+        <label class="recipe-editor-check"><input type="checkbox" class="${prefix}-untimed" ${g.untimed?'checked':''}>No timer needed with default methods</label></details>`;
 }
 function readIngredientFields(el,prefix){
     const val=k=>el.querySelector('.'+prefix+'-'+k).value;
@@ -238,8 +353,12 @@ function appendAlternative(group, id='', fallbackName='', member={}) {
     const row=document.createElement('div');row.className='recipe-picked';
     row.dataset.itemId=id; memberMetadata.set(row,member);
     const title=itemFor(id)?.name || fallbackName || 'Missing ingredient';
+    const source=recipeGroupMetadata.get(group)?.ingredient||{};
+    const profile=recipeMethodFor(member,id)||recipeMethodFor(source,id);
+    const defaults=(Array.isArray(itemFor(id)?.cookingMethods)?itemFor(id).cookingMethods:[]).filter(m=>m&&typeof m.method==='string');
     row.dataset.itemName=title;
-    row.innerHTML=`<div class="recipe-picked-header"><strong>${escapeHTML(title)}${!itemFor(id)?' (not linked)':''}</strong><button type="button" class="timer-remove remove-picked" aria-label="Remove ${escapeHTML(title)}">Remove</button></div><div class="member-fields">${ingredientFields(member,'member')}</div>`;
+    row.innerHTML=`<div class="recipe-picked-header"><strong>${escapeHTML(title)}${!itemFor(id)?' (not linked)':''}</strong><button type="button" class="timer-remove remove-picked" aria-label="Remove ${escapeHTML(title)}">Remove</button></div><div class="member-fields">${ingredientFields(member,'member')}</div>${recipeMethodControls(profile,defaults)}`;
+    wireRecipeMethod(row,profile,defaults);
     row.querySelector('.remove-picked').addEventListener('click',()=>removePickedIngredient(group,row));
     group.querySelector('.recipe-options').append(row);
     applyGroupMode(group);
@@ -318,14 +437,14 @@ function encodeEditorGroup(group){
     if(all){
         return rows.map(row=>{
             const id=pickedId(row),original=memberMetadata.get(row)||{};
-            return {...original,itemId:id||null,alternativeItemIds:[],name:itemFor(id)?.name||row.dataset.itemName,groupName:name,allGroupId:meta.groupId,allGroupName:name,...readIngredientFields(row,'member')};
+            return {...original,itemId:id||null,alternativeItemIds:[],name:itemFor(id)?.name||row.dataset.itemName,groupName:name,allGroupId:meta.groupId,allGroupName:name,...readIngredientFields(row,'member'),recipeMethods:encodedRecipeMethods([row])};
         });
     }
     if(rows.length>1&&rows.some(row=>!pickedId(row)))throw Error('Replace or remove the unlinked ingredient before adding alternatives.');
     const ids=rows.map(pickedId).filter(Boolean);
     const source=rows.length===1&&old.itemId==null?memberMetadata.get(rows[0])||old:old;
     const {allGroupId,allGroupName,...original}=source;
-    return [{...original,itemId:ids[0]||null,alternativeItemIds:ids.slice(1),name:itemFor(ids[0])?.name||rows[0].dataset.itemName,groupName:name,...readIngredientFields(group,'group')}];
+    return [{...original,itemId:ids[0]||null,alternativeItemIds:ids.slice(1),name:itemFor(ids[0])?.name||rows[0].dataset.itemName,groupName:name,...readIngredientFields(group,'group'),recipeMethods:encodedRecipeMethods(rows)}];
 }
 function openRecipeEditor(id) {
     editingRecipe = id ? appRecipes.find(r=>r.id===id) : null;
@@ -353,10 +472,12 @@ async function saveRecipeEditor(event) {
         catch(e){group.open=true;alert(e.message);return;}
     }
     const previous = editingRecipe || {};
+    const current = editingRecipe ? await getRecord("recipes", editingRecipe.id) : null;
+    if(editingRecipe&&!current){alert("This recipe was removed. Return to Recipes before editing again.");return;}
     const unchangedLines = (key,id) => field(id).value === asLines(previous[key]) ? previous[key] ?? [] : lines(field(id).value);
     const instructions=field('recipe-instructions').value===asLines(previous.instructions)?previous.instructions??[]:field('recipe-instructions').value.split('\n');
     const instructionPlan=readInstructionReview(field('recipe-step-review'),asLines(instructions));
-    await saveRecord('recipes',{...previous,instructionPlan,name,description:field('recipe-description').value.trim(),servings:field('recipe-servings').value ? Number(field('recipe-servings').value) : null,sourceUrl:field('recipe-source').value.trim(),ingredients,instructions,equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
+    await saveRecord('recipes',{...previous,favorite:current?.favorite===true,instructionPlan,name,description:field('recipe-description').value.trim(),servings:field('recipe-servings').value ? Number(field('recipe-servings').value) : null,sourceUrl:field('recipe-source').value.trim(),ingredients,instructions,equipment:unchangedLines('equipment','recipe-equipment'),notes:field('recipe-notes').value.trim(),draft:false,createdAt:previous.createdAt || new Date().toISOString()});
     await refreshApp(); if (!window.returnToKitchen?.()) showScreen('recipes');
 }
 async function removeRecipe(id) {
@@ -416,16 +537,219 @@ function repeatedRecipeAmounts(groups){
     }
     return results;
 }
+// Favorites are stored with the recipe so they survive reloads, backups and sync.
+function favoriteRecipeOrder(recipes){
+    return [...recipes.filter(r=>r.favorite===true),...recipes.filter(r=>r.favorite!==true)];
+}
+function recipeFavoriteButton(recipe){
+    const favorite=recipe.favorite===true,label=(favorite?'Remove ':'Add ')+recipe.name+(favorite?' from favorites':' to favorites');
+    return '<button type="button" class="secondary-button recipe-favorite" data-recipe-favorite="'+escapeHTML(recipe.id)+'" aria-label="'+escapeHTML(label)+'" title="'+escapeHTML(label)+'" aria-pressed="'+favorite+'">'+(favorite?'★':'☆')+'</button>';
+}
+function toggleRecipeFavorite(id){
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction("recipes","readwrite"),store=tx.objectStore("recipes");
+        let result=null;
+        tx.oncomplete=()=>{if(result)window.cloudLocalChanged?.();resolve(result);};
+        tx.onerror=()=>reject(tx.error);
+        tx.onabort=()=>reject(tx.error||Error("Favorite update canceled."));
+        const request=store.get(id);
+        request.onsuccess=()=>{
+            const current=request.result;
+            if(!current)return;
+            result={...current,favorite:current.favorite!==true,updatedAt:new Date().toISOString()};
+            store.put(result);
+        };
+    });
+}
+
+// Explicit allowlist: only recipe content and ingredient names/cooking fields.
+// Do not copy item records, statuses, purchases, locations, personal notes, or IDs.
+function shareRecipeValue(value){
+    return typeof value==="string"?value.trim():typeof value==="number"&&Number.isFinite(value)?String(value):"";
+}
+function shareRecipeLines(value){
+    if(Array.isArray(value))return value.flatMap(row=>{
+        const text=typeof row==="string"?row:typeof row?.text==="string"?row.text:typeof row?.instruction==="string"?row.instruction:"";
+        return text.split(/\r?\n/);
+    });
+    return typeof value==="string"?value.split(/\r?\n/):[];
+}
+function shareRecipeSource(value){
+    if(typeof value!=="string"||!value.trim())return "";
+    try{
+        const url=new URL(value.trim());
+        return ["https:","http:"].includes(url.protocol)&&!url.username&&!url.password?url.href:"";
+    }catch{return "";}
+}
+function shareDuration(value){
+    if(value===null||value===undefined||value===""||typeof value!=="number"&&typeof value!=="string")return null;
+    const n=Number(value);
+    return Number.isFinite(n)&&n>=0&&n<=1440?n:null;
+}
+function formatShareMinutes(value){
+    if(Number.isInteger(value))return value+" min";
+    const seconds=value*60;
+    if(Math.abs(seconds-Math.round(seconds))<1e-7){
+        const n=Math.round(seconds),minutes=Math.floor(n/60),rest=n%60;
+        return [minutes?minutes+" min":"",rest?rest+" sec":""].filter(Boolean).join(" ")||"0 min";
+    }
+    return value+" min";
+}
+function shareIngredientTiming(group,item,id){
+    const specific=recipeMethodFor(group,id),method=specific||(Array.isArray(item?.cookingMethods)?item.cookingMethods[0]:null);
+    if(group.untimed&&!specific)return [];
+    const prep=shareDuration(specific?method.prepMinutes:group.prepMinutes??method?.prepMinutes);
+    const rest=shareDuration(specific?method.restMinutes:group.restMinutes);
+    const possibleStages=Array.isArray(method?.stages)?method.stages:[];
+    const stages=possibleStages.length&&possibleStages.every(stage=>stage&&shareDuration(stage.minutes)>0&&typeof stage.action==="string")&&possibleStages.reduce((n,stage)=>n+Number(stage.minutes),0)<=1440?possibleStages:[];
+    const stageTotal=stages.reduce((n,stage)=>n+Number(stage.minutes),0);
+    const override=specific?null:shareDuration(group.cookMinutes);
+    const staged=!!stages.length&&(specific||group.cookMinutes==null||group.cookMinutes==="");
+    const cook=staged?stageTotal:shareDuration(specific?method.minMinutes:override??(stages.length?stageTotal:method?.minMinutes??method?.maxMinutes));
+    const max=!specific&&override===null&&!staged?shareDuration(method?.maxMinutes):null;
+    const name=shareRecipeValue(method?.method),temperature=shareRecipeValue(method?.temperature);
+    const desc=[name,temperature,prep>0?"Prep "+formatShareMinutes(prep):"",
+        staged?"Cook "+formatShareMinutes(stageTotal)+" in stages":cook>0?"Cook "+formatShareMinutes(cook)+(max!==null&&max>cook?"–"+formatShareMinutes(max):""):"",
+        rest>0?"Rest "+formatShareMinutes(rest):""].filter(Boolean);
+    const details=desc.length?[desc.join(" · ")]:[];
+    if(staged)stages.forEach((stage,i)=>{
+        details.push((shareRecipeValue(stage.label)||"Stage "+(i+1))+": "+formatShareMinutes(Number(stage.minutes))+
+            (shareRecipeValue(stage.temperature)?" · "+shareRecipeValue(stage.temperature):"")+
+            (shareRecipeValue(stage.action)?" · "+shareRecipeValue(stage.action):""));
+    });
+    // Notes saved specifically with this recipe are cooking directions;
+    // unrelated inventory-item method notes are deliberately omitted.
+    if(specific&&specific.notes)details.push(specific.notes);
+    return details;
+}
+function buildRecipeShare(recipe,items=appItems){
+    const inventoryNames=new Map(items.map(item=>[item.id,item]));
+    const ingredients=[];
+    for(const group of Array.isArray(recipe.ingredients)?recipe.ingredients:[]){
+        if(!group)continue;
+        const ids=ingredientIds(group);
+        const names=ids.map((id,i)=>shareRecipeValue(inventoryNames.get(id)?.name)||(i===0?shareRecipeValue(group.name):"")||"Unlinked ingredient");
+        const amount=shareRecipeValue(group.quantity),alternatives=ids.length>1;
+        const originalLabel=shareRecipeValue(group.importLabel),originalAlternatives=/\s+or\s+/i.test(originalLabel);
+        const name=alternatives?(originalAlternatives?originalLabel:names.join(" OR ")):originalLabel||names[0]||shareRecipeValue(group.name)||shareRecipeValue(group.groupName)||"Unlinked ingredient";
+        const groupTitle=alternatives&&shareRecipeValue(group.groupName)?shareRecipeValue(group.groupName)+": ":"";
+        const line=groupTitle+[amount,name].filter(Boolean).join(" ")+(alternatives||originalAlternatives?" (choose one)":"")+(group.optional?" (optional)":"");
+        const section=[shareRecipeValue(group.importSection),group.allGroupId?shareRecipeValue(group.allGroupName||group.groupName):""].filter(Boolean).filter((value,i,all)=>all.indexOf(value)===i).join(" — ");
+        const details=[];
+        if(shareRecipeValue(group.importPreparation))details.push(shareRecipeValue(group.importPreparation));
+        for(const [i,id] of (ids.length?ids:[null]).entries()){
+            const timings=shareIngredientTiming(group,inventoryNames.get(id),id);
+            if(timings.length)details.push(...(alternatives?[names[i]+": "+timings[0],...timings.slice(1).map(t=>"  "+t)]:timings));
+        }
+        ingredients.push({section,line,details});
+    }
+    const plan=validInstructionPlan(recipe);
+    const timers=(plan?.steps||[]).filter(step=>step.timer).map(step=>({
+        label:shareRecipeValue(step.timer.label),duration:formatShareMinutes(step.timer.minutes),
+        instruction:step.text
+    }));
+    return {title:shareRecipeValue(recipe.name)||"Recipe",
+        servings:shareRecipeValue(recipe.servings),description:shareRecipeValue(recipe.description),
+        ingredients,instructions:shareRecipeLines(recipe.instructions),equipment:shareRecipeLines(recipe.equipment).map(x=>x.trim()).filter(Boolean),
+        source:shareRecipeSource(recipe.sourceUrl),timers};
+}
+function shareRecipeSections(doc){
+    const groups=[];
+    for(const ingredient of doc.ingredients){
+        const last=groups.at(-1);
+        if(last&&last.title===ingredient.section)last.rows.push(ingredient);
+        else groups.push({title:ingredient.section,rows:[ingredient]});
+    }
+    return groups;
+}
+function recipeSharePlainText(doc){
+    const blocks=[doc.title,doc.servings?"Servings: "+doc.servings:"",doc.description];
+    if(doc.ingredients.length){
+        const text=shareRecipeSections(doc).map(section=>[section.title,...section.rows.map(row=>["☐ "+row.line,...row.details.map(detail=>"   "+detail)].join("\n"))].filter(Boolean).join("\n")).join("\n\n");
+        blocks.push("INGREDIENTS\n"+text);
+    }else blocks.push("INGREDIENTS\nNo ingredients saved.");
+    if(doc.equipment.length)blocks.push("EQUIPMENT\n"+doc.equipment.map(x=>"• "+x).join("\n"));
+    blocks.push("INSTRUCTIONS\n"+(doc.instructions.join("\n").trim()||"No instructions saved."));
+    if(doc.timers.length)blocks.push("SAVED INSTRUCTION TIMERS\n"+doc.timers.map(t=>t.label+": "+t.duration+"\n   "+t.instruction).join("\n"));
+    if(doc.source)blocks.push("Source: "+doc.source);
+    return blocks.filter(Boolean).join("\n\n")+"\n";
+}
+function recipeShareHTML(doc){
+    const esc=escapeHTML;
+    const groups=shareRecipeSections(doc);
+    return '<h2>'+esc(doc.title)+'</h2>'+
+        (doc.servings?'<p class="share-servings">Servings: '+esc(doc.servings)+'</p>':"")+
+        (doc.description?'<p class="share-paragraph">'+esc(doc.description)+'</p>':"")+
+        '<h3>Ingredients</h3>'+
+        (groups.length?groups.map(section=>(section.title?'<h4>'+esc(section.title)+'</h4>':"")+
+            '<ul class="share-ingredient-list">'+section.rows.map(row=>'<li><span>'+esc(row.line)+'</span>'+
+                row.details.map(detail=>'<div class="share-ingredient-detail">'+esc(detail)+'</div>').join("")+'</li>').join("")+'</ul>').join(""):'<p>No ingredients saved.</p>')+
+        (doc.equipment.length?'<h3>Equipment</h3><ul>'+doc.equipment.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':"")+
+        '<h3>Instructions</h3><div class="share-instructions">'+esc(doc.instructions.join("\n").trim()||"No instructions saved.")+'</div>'+
+        (doc.timers.length?'<h3>Saved instruction timers</h3><ul>'+doc.timers.map(t=>'<li><strong>'+esc(t.label+": "+t.duration)+'</strong><div class="share-paragraph">'+esc(t.instruction)+'</div></li>').join("")+'</ul>':"")+
+        (doc.source?'<p class="share-source">Source: <a href="'+esc(doc.source)+'" target="_blank" rel="noopener noreferrer">'+esc(doc.source)+'</a></p>':"");
+}
+let sharedRecipeDocument=null;
+function openRecipeShare(id){
+    const recipe=appRecipes.find(r=>r.id===id);
+    if(!recipe)return;
+    sharedRecipeDocument=buildRecipeShare(recipe);
+    field("recipe-share-preview").innerHTML=recipeShareHTML(sharedRecipeDocument);
+    field("recipe-share-text").value=recipeSharePlainText(sharedRecipeDocument);
+    field("recipe-share-text-options").open=false;
+    field("recipe-share-message").textContent="";
+    field("recipe-share-native").hidden=typeof navigator.share!=="function";
+    showScreen("recipe-share");
+}
+function selectRecipeShareText(){
+    const textarea=field("recipe-share-text");
+    field("recipe-share-text-options").open=true;
+    textarea.focus();textarea.select();textarea.setSelectionRange(0,textarea.value.length);
+}
+function recipeShareFilename(title){
+    return (String(title||"Recipe").replace(/[<>:"/\\|?*\x00-\x1f]/g,"-").trim().replace(/^\.+/,"").slice(0,100)||"Recipe")+".txt";
+}
+function setupRecipeSharing(){
+    const message=()=>field("recipe-share-message");
+    field("recipe-share-native").addEventListener("click",async()=>{
+        if(!sharedRecipeDocument)return;
+        try{await navigator.share({title:sharedRecipeDocument.title,text:recipeSharePlainText(sharedRecipeDocument)});message().textContent="";}
+        catch(error){message().textContent=error.name==="AbortError"?"Share canceled.":"Sharing is unavailable here. Copy or download the recipe instead.";}
+    });
+    field("recipe-share-copy").addEventListener("click",async()=>{
+        if(!sharedRecipeDocument)return;
+        try{
+            if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
+            await navigator.clipboard.writeText(recipeSharePlainText(sharedRecipeDocument));
+            message().textContent="Recipe copied.";
+        }catch{selectRecipeShareText();message().textContent="Select Copy to copy the highlighted recipe text.";}
+    });
+    field("recipe-share-download").addEventListener("click",()=>{
+        if(!sharedRecipeDocument)return;
+        try{
+            const url=URL.createObjectURL(new Blob([recipeSharePlainText(sharedRecipeDocument)],{type:"text/plain;charset=utf-8"}));
+            const a=document.createElement("a");a.href=url;a.download=recipeShareFilename(sharedRecipeDocument.title);document.body.append(a);a.click();a.remove();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch{selectRecipeShareText();message().textContent="Download unavailable. Copy the selected recipe instead.";}
+    });
+    field("recipe-share-print").addEventListener("click",()=>{
+        if(!sharedRecipeDocument||activeScreen!=="recipe-share")return;
+        if(typeof window.print!=="function"){message().textContent="Printing is unavailable here. Copy or download the recipe instead.";return;}
+        try{window.print();}catch{message().textContent="Printing is unavailable here. Copy or download the recipe instead.";}
+    });
+}
+
 function renderRecipes() {
     const container = field('recipe-list');
     const openId = container.querySelector('.recipe-library-details:not([hidden])')?.closest('.recipe-card')?.dataset.recipeId;
-    container.innerHTML = appRecipes.map(recipe=> {
+    container.innerHTML = favoriteRecipeOrder(appRecipes).map(recipe=> {
         const groups = recipe.ingredients || [];
         const required = groups.filter(g=>!g.optional);const repeatedAmounts=repeatedRecipeAmounts(groups);
         const ready = required.filter(g=>recipeGroupState(g)==='good').length;
-        const summary = required.length ? `${ready} of ${required.length} required ingredients/groups marked Good` : 'No required ingredients listed';
-        return `<article class="recipe-card recipe-library-card" data-recipe-id="${escapeHTML(recipe.id)}" data-recipe-name="${escapeHTML(recipe.name)}"><div class="recipe-top"><button type="button" class="recipe-open" aria-expanded="${openId===recipe.id}" data-recipe-toggle><span class="recipe-library-title">${escapeHTML(recipe.name)}</span><span class="muted recipe-library-meta">${escapeHTML(summary)}</span></button><button type="button" class="primary-button recipe-quick-cook" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button></div><div class="recipe-library-details" ${openId===recipe.id?'':'hidden'}><div class="recipe-library-body">${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
-        ${groups.map((g,index)=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `${g.importSection&&g.importSection!==groups[index-1]?.importSection?`<h4 class="import-section-heading">${escapeHTML(g.importSection)}</h4>`: ''}<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML((g.allGroupId?itemFor(ids[0])?.name:g.groupName) || g.importLabel || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML([g.allGroupId?g.allGroupName:'',g.quantity].filter(Boolean).join(' · '))}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${g.importPreparation?`<div class="item-meta">${escapeHTML(g.importPreparation)}</div>`:''}${g.importedLine?`<details class="compact-section"><summary>Original ingredient</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p></details>`:''}${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const info=cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${item && item.restock!==false && s!=='good'?`<button type="button" class="secondary-button" data-action="add-shopping" data-id="${escapeHTML(id)}">+ Shop ${escapeHTML(item.name)}</button>`:''}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
+        const attention=typeof freshnessState==="function"?[...new Set(groups.flatMap(ingredientIds))].filter(id=>freshnessNeedsCheck(freshnessState(itemFor(id),inventoryFor(id)))).length:0;
+        const summary = (required.length ? `${ready} of ${required.length} required ingredients/groups marked Good` : 'No required ingredients listed')+(attention?" · Check "+attention+" food date"+(attention===1?"":"s"):"");
+        return `<article class="recipe-card recipe-library-card" data-recipe-id="${escapeHTML(recipe.id)}" data-recipe-name="${escapeHTML(recipe.name)}"><div class="recipe-top"><button type="button" class="recipe-open" aria-expanded="${openId===recipe.id}" data-recipe-toggle><span class="recipe-library-title">${escapeHTML(recipe.name)}</span><span class="muted recipe-library-meta">${escapeHTML(summary)}</span></button>${recipeFavoriteButton(recipe)}<button type="button" class="primary-button recipe-quick-cook" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button></div><div class="recipe-library-details" ${openId===recipe.id?'':'hidden'}><div class="recipe-library-body"><button type="button" class="secondary-button recipe-share-open" data-recipe-share="${escapeHTML(recipe.id)}">Share recipe</button>${recipe.description?`<p class="recipe-text">${escapeHTML(recipe.description)}</p>`:''}
+        ${groups.map((g,index)=>{const state=recipeGroupState(g), ids=ingredientIds(g);return `${g.importSection&&g.importSection!==groups[index-1]?.importSection?`<h4 class="import-section-heading">${escapeHTML(g.importSection)}</h4>`: ''}<div class="recipe-ingredient"><div class="item-details"><div class="item-name">${escapeHTML((g.allGroupId?itemFor(ids[0])?.name:g.groupName) || g.importLabel || ids.map(id=>itemFor(id)?.name || g.name || 'Missing item').join(' OR ') || g.name || 'Unlinked ingredient')}</div><div class="item-meta">${escapeHTML([g.allGroupId?g.allGroupName:'',g.quantity].filter(Boolean).join(' · '))}${g.optional?' · Optional':''}${g.cookMinutes!=null?` · Default recipe time ${escapeHTML(g.cookMinutes)} min`:''}</div>${g.importPreparation?`<div class="item-meta">${escapeHTML(g.importPreparation)}</div>`:''}${g.importedLine?`<details class="compact-section"><summary>Original ingredient</summary><p class="recipe-text">${escapeHTML(g.importedLine)}</p></details>`:''}${ids.map(id=>{const item=itemFor(id);const s=inventoryFor(id)?.status || 'unknown';const profile=recipeMethodFor(g,id),info=profile?recipeMethodSummary(profile):cookingSummary(item);return `<div class="item-meta">${escapeHTML(item?.name || g.name || 'Missing item')} · ${escapeHTML(statusLabel(s))}${typeof freshnessBadge==='function'&&item?freshnessBadge(item,inventoryFor(id)):''}${info?`<div class="recipe-text">${escapeHTML(info)}</div>`:''}</div>${item && item.restock!==false && s!=='good'?`<button type="button" class="secondary-button" data-action="add-shopping" data-id="${escapeHTML(id)}">+ Shop ${escapeHTML(item.name)}</button>`:''}`;}).join('')}</div><strong class="${{good:'success-text',low:'warning-text',out:'danger-text'}[state]||'muted'}">${escapeHTML(statusLabel(state))}</strong></div>`;}).join('')}
         ${repeatedAmounts.length?`<details class="compact-section"><summary>Combined amounts for shopping</summary>${repeatedAmounts.map(x=>`<p>${escapeHTML(x.name)}: ${escapeHTML(x.total)}</p>`).join('')}</details>`:''}${recipe.importedIngredientText?`<details class="compact-section"><summary>Original ingredient list</summary><p class="recipe-text">${escapeHTML(recipe.importedIngredientText)}</p></details>`:''}${recipe.instructions?.length?`<h4>Instructions</h4><p class="recipe-text">${escapeHTML(asLines(recipe.instructions))}</p>`:''}${recipe.equipment?.length?`<h4>Equipment</h4><p class="recipe-text">${escapeHTML(asLines(recipe.equipment))}</p>`:''}${recipe.notes?`<p class="recipe-text">${escapeHTML(recipe.notes)}</p>`:''}${recipe.sourceUrl?`<p class="recipe-text">Source: ${escapeHTML(recipe.sourceUrl)}</p>`:''}
         <div class="recipe-actions"><button type="button" class="primary-button" data-kitchen-recipe="${escapeHTML(recipe.id)}">Cook</button><button class="secondary-button" data-action="edit-recipe" data-id="${escapeHTML(recipe.id)}">Edit Recipe</button></div><button class="primary-button" data-action="shop-recipe" data-id="${escapeHTML(recipe.id)}">Add Missing Ingredients</button><p class="muted">Availability is based on status, not measured ingredient amounts. Review Low and Not checked items individually.</p></div></div></article>`;
     }).join('') || '<p class="empty-state">No saved recipes yet.</p>';
@@ -443,7 +767,26 @@ function filterRecipeLibrary() {
 }
 function setupRecipeEditor() {
     field('recipe-search').addEventListener('input',filterRecipeLibrary);
-    field('recipe-list').addEventListener('click',event=>{
+    field('recipe-list').addEventListener('click',async event=>{
+        const favorite=event.target.closest('[data-recipe-favorite]');
+        if(favorite){
+            if(favorite.disabled)return;
+            const id=favorite.dataset.recipeFavorite,focused=document.activeElement===favorite;
+            favorite.disabled=true;
+            try{
+                const updated=await toggleRecipeFavorite(id);
+                if(updated){
+                    const index=appRecipes.findIndex(recipe=>recipe.id===id);
+                    if(index>=0)appRecipes[index]=updated;
+                    renderRecipes();
+                    if(focused)[...field('recipe-list').querySelectorAll('[data-recipe-favorite]')].find(button=>button.dataset.recipeFavorite===id)?.focus();
+                }else await refreshApp();
+            }catch(error){console.error(error);alert('Unable to update favorite.');}
+            finally{favorite.disabled=false;}
+            return;
+        }
+        const share=event.target.closest('[data-recipe-share]');
+        if(share){openRecipeShare(share.dataset.recipeShare);return;}
         const button=event.target.closest('[data-recipe-toggle]');
         if(!button)return;
         const current=button.closest('.recipe-library-card').querySelector('.recipe-library-details');
@@ -456,6 +799,7 @@ function setupRecipeEditor() {
     field('add-cooking-method').addEventListener('click',()=>appendCookingMethod());
     setupItemRecipeWorkflow();
     setupRecipeImport();
+    setupRecipeSharing();
     field('recipe-analyze-steps').addEventListener('click',()=>renderInstructionReview(field('recipe-step-review'),field('recipe-instructions').value));
     field('recipe-instructions').addEventListener('input',()=>{
         const panel=field('recipe-step-review');
@@ -541,19 +885,46 @@ function splitImportTopLevel(text,pattern){
     }
     parts.push(text.slice(start).trim());return parts;
 }
+// Recipe sites and our own shared checklist use decorative checkboxes.
+// Remove list markers only at the beginning; do not interpret checked boxes
+// as a household inventory status or discard any of the original raw text.
+function stripImportedListMarker(value){
+    let text=String(value??'').replace(/^[\s\u200B\uFEFF]+/,'');
+    let previous;
+    do{
+        previous=text;
+        text=text.replace(/^(?:\[(?: |x|X|✓|✔)\]|[☐☑☒□▢▣■▫▪◻◼◽◾•‣⁃◦∙●○✓✔])(?:[\uFE0E\uFE0F])?[\s\u200B\uFEFF]*/u,'')
+                 .replace(/^[-–—*]\s+/,'');
+    }while(text!==previous);
+    return text.trim();
+}
+function importedSectionHeading(candidate,marked){
+    // Explicit short colon headings; accepted even with a footnote asterisk.
+    // A marked/numbered ingredient line is never a new section.
+    const heading=candidate.match(/^(.{1,100}?)\s*\*{0,3}\s*:\s*\*{0,3}$/u);
+    if(!heading)return '';
+    const label=heading[1].replace(/\*+$/,'').trim();
+    if(!label)return '';
+    if(/^(?:for\s+[^:]{1,100}|to\s+serve|optional toppings|garnish)$/i.test(label))return label;
+    if(marked||/^[\d¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/u.test(label))return '';
+    // Common structural labels, without pretending that arbitrary food names
+    // ending in a colon are headings.
+    if(/^(?:(?:pizza|bread|pastry|cookie|pie|cake|pasta|homemade|optional|main|wet|dry|cheese|tomato|cream|meat|vegetable|salad|spice|herb|chocolate|vanilla|butter|garlic|lemon)\s+)*(?:dough|toppings?|crust|sauce|filling|glaze|icing|frosting|dressing|marinade|seasonings?|garnish(?:es)?|ingredients|batter|base|stock|broth|assembly)$/i.test(label))return label;
+    return '';
+}
 function parseImportedIngredients(text){
     const raw=String(text).split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
     if(raw.length>160)throw Error('Please import up to 160 nonblank lines at a time.');
     const rows=[];let section='';
-    const fraction='(?:\\d+(?:[.,]\\d+|/\\d+)?(?:\\s+\\d+/\\d+)?[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]?|[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])';
-    const amount=new RegExp('^'+fraction+'(?:\\s*[-–]\\s*'+fraction+')?\\s+');
+    const glyph='[¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]';
+    const rational='\\d+[/⁄]\\d+';
+    const fraction='(?:\\d+\\s+'+rational+'|\\d+\\s*'+glyph+'|'+rational+'|\\d+(?:[.,]\\d+)?|'+glyph+')';
+    const amount=new RegExp('^'+fraction+'(?:\\s*(?:[-–—−]|to)\\s*'+fraction+')?\\s+','i');
     for(const original of raw){
-        let candidate=original.replace(/^[-•*]\s+/,'').trim();
-        if(/^ingredients\s*:?$/i.test(candidate))continue;
-        // Conservative: a short standalone "For ...:" or "To serve:" is a section, not food.
-        if(/^(?:for\s+[^:]{1,100}|to\s+serve|optional toppings|garnish)\s*:\s*$/i.test(candidate)){
-            section=candidate.replace(/:\s*$/,'');continue;
-        }
+        let candidate=stripImportedListMarker(original);
+        if(!candidate||/^ingredients\s*:?$/i.test(candidate))continue;
+        const heading=importedSectionHeading(candidate,candidate!==original);
+        if(heading){section=heading;continue;}
         let quantity='',preparation='';
         const number=candidate.match(amount);
         if(number){
@@ -572,6 +943,7 @@ function parseImportedIngredients(text){
         const prepPrefix=candidate.match(/^(?:freshly ground|finely chopped|roughly chopped|finely diced|thinly sliced|lightly beaten)\s+/i);
         if(prepPrefix&&choices.length===1){preparation=[prepPrefix[0].trim(),preparation].filter(Boolean).join(', ');candidate=candidate.slice(prepPrefix[0].length);}
         const alternatives=choices.length>1?choices.map(value=>value.replace(/\s*\([^()]*\)\s*/g,' ').replace(/\s+/g,' ').replace(/^(?:chopped|finely chopped|roughly chopped)\s+/i,'').replace(/\s+for serving$/i,'').trim()).filter(Boolean):[];
+        if(alternatives.length>12)throw Error('An ingredient has more than 12 alternatives. Review that line manually before importing.');
         // For ordinary parentheticals, preserve their meaning in the display rather than guessing.
         rows.push({original,candidate:candidate.trim()||original,quantity,preparation,section,alternatives});
     }
@@ -581,7 +953,7 @@ function parseImportedIngredients(text){
 }
 function exactImportMatch(line,items){
     if(line.alternatives?.length>1)return null;
-    for(const name of [line.original.replace(/^[-•*]\s+/,''),line.candidate]){
+    for(const name of [stripImportedListMarker(line.original),line.candidate]){
         const matches=items.filter(item=>importNameKey(item.name)===importNameKey(name));
         if(matches.length===1)return matches[0].id;
         if(matches.length>1)return null;
@@ -595,6 +967,60 @@ function suggestedImportItems(line,items){
     // Salt varieties and size variants are possible matches, never automatic selections.
     if(names.includes('salt'))for(const item of items){const name=importNameKey(item.name);if(/^(?:kosher|sea|table|iodized|fine|coarse) salt$/.test(name))variants.add(name);}
     return items.filter(item=>variants.has(importNameKey(item.name)));
+}
+// A paste shortcut, not a recipe generator. Section boundaries must be explicit.
+// The user sees editable fields and all unassigned text before anything is saved.
+function splitWholeRecipe(text){
+    const source=String(text??'').replace(/\r\n?/g,'\n').trim();
+    if(!source)throw Error('Paste a recipe first.');
+    if(source.length>75000)throw Error('Paste up to 75,000 characters, or use the separate ingredient and instruction fields.');
+    const rows=source.split('\n'),ingredients=[],instructions=[],other=[];
+    let state='other',seenIngredients=false,seenInstructions=false;
+    const heading=line=>line.trim().replace(/^#{1,6}\s+/,'').replace(/^\*\*([^*]+)\*\*\s*:?$/,'$1').replace(/:\s*$/,'').trim();
+    for(const line of rows){
+        const h=heading(line);
+        if(/^(?:ingredients|ingredient list|what you(?:'|’)ll need)$/i.test(h)){
+            if(seenIngredients||seenInstructions)throw Error('More than one ingredient section was found. Paste one recipe or use the separate fields.');
+            seenIngredients=true;state='ingredients';continue;
+        }
+        if(/^(?:instructions|directions|method|preparation|cooking instructions|steps)$/i.test(h)){
+            if(!seenIngredients||seenInstructions)throw Error('Recipe sections are ambiguous. Use the separate ingredient and instruction fields.');
+            seenInstructions=true;state='instructions';continue;
+        }
+        // Exact standalone headings only. Never remove inline notes or directions.
+        if(/^(?:notes|recipe notes|nutrition(?: facts| information)?|equipment|servings|yield|tips|comments|source|storage|variations)$/i.test(h)){
+            state='other';other.push(line);continue;
+        }
+        if(state==='ingredients')ingredients.push(line);
+        else if(state==='instructions')instructions.push(line);
+        else other.push(line);
+    }
+    const ingredientText=ingredients.join('\n').trim(),instructionText=instructions.join('\n').trim();
+    if(!seenIngredients||!seenInstructions||!ingredientText||!instructionText)throw Error('Could not find both Ingredients and Instructions (or Directions) headings with text underneath. Use the separate fields.');
+    if(ingredientText.length>20000||instructionText.length>50000)throw Error('The separated sections exceed the field limits. Use a shorter recipe.');
+    // Validate the ingredient limit before touching any field.
+    parseImportedIngredients(ingredientText);
+    return {ingredients:ingredientText,instructions:instructionText,other:other.join('\n').trim()};
+}
+function applyWholeRecipePaste(){
+    const message=field('import-whole-message');
+    try{
+        const extracted=splitWholeRecipe(field('import-whole-text').value);
+        const ingredients=field('import-ingredients'),instructions=field('import-instructions');
+        if((ingredients.value.trim()&&ingredients.value!==extracted.ingredients)||(instructions.value.trim()&&instructions.value!==extracted.instructions)){
+            if(!confirm('Replace the text already in the Ingredients and Instructions fields?'))return;
+        }
+        ingredients.value=extracted.ingredients;instructions.value=extracted.instructions;
+        field('import-whole-other').value=extracted.other;
+        field('import-whole-other-panel').hidden=!extracted.other;
+        field('import-whole-other-panel').open=!!extracted.other;
+        message.textContent='Sections separated. Review the editable fields below before continuing.'+(extracted.other?' Other text is shown separately and will not be saved unless you add it to the fields.':'');
+    }catch(error){message.textContent=error.message;}
+}
+
+function importChoiceSuggestions(line,items,index){
+    const candidate=line.alternatives?.[index];
+    return suggestedImportItems(candidate?{candidate,alternatives:[]}:line,items);
 }
 function importSource(value){
     const text=value.trim();if(!text)return '';
@@ -627,11 +1053,12 @@ function buildImportedRecipe(draft,choices,currentItems,makeId=createId,now=new 
         if(choice.type==='skip')return [];
         const item=resolveChoice(choice);
         const alternativeChoice=choice.alternativeChoice||(choice.alternativeId?{type:'existing',id:choice.alternativeId}:null);
-        const alternative=alternativeChoice?resolveChoice(alternativeChoice):null;
-        if(alternativeChoice&&(!item||!alternative||alternative.id===item.id))throw Error('Choose a different inventory item as the alternative.');
+        const alternatives=[alternativeChoice,...(Array.isArray(choice.additionalAlternativeChoices)?choice.additionalAlternativeChoices:[])].filter(Boolean).map(resolveChoice);
+        const allIds=[item?.id,...alternatives.map(alt=>alt?.id)];
+        if(alternatives.length&&(!item||allIds.some(id=>!id)||new Set(allIds).size!==allIds.length))throw Error('Choose a different inventory item for each alternative.');
         const cleanedName=(choice.displayName??line.candidate).trim();
         if(!cleanedName)throw Error('Enter an ingredient name or skip that line.');
-        return [{itemId:item?.id||null,alternativeItemIds:alternative?[alternative.id]:[],name:item?.name||cleanedName,importLabel:cleanedName,quantity:choice.quantity??line.quantity??'',importedLine:line.original,importSection:line.section||'',importPreparation:choice.preparation??line.preparation??'',optional:false,untimed:true,cookMinutes:null,prepMinutes:null,restMinutes:null}];
+        return [{itemId:item?.id||null,alternativeItemIds:alternatives.map(alt=>alt.id),name:item?.name||cleanedName,importLabel:cleanedName,quantity:choice.quantity??line.quantity??'',importedLine:line.original,importSection:line.section||'',importPreparation:choice.preparation??line.preparation??'',optional:false,untimed:true,cookMinutes:null,prepMinutes:null,restMinutes:null}];
     });
     if(!ingredients.length)throw Error('Keep at least one ingredient.');
     return {recipe:{id:makeId(),importedIngredientText:draft.rawIngredients??draft.rows.map(row=>row.original).join('\n'),name:draft.name,instructionPlan:draft.instructionPlan||null,description:'',servings:null,sourceUrl:draft.source,ingredients,instructions:draft.instructions.split(/\r?\n/),equipment:[],notes:'',draft:false,createdAt:now,updatedAt:now},items:created,inventory:created.map(item=>({id:item.id,itemId:item.id,status:'unknown',updatedAt:now}))};
@@ -658,13 +1085,14 @@ function saveImportedRecipe(draft,choices){
 let importDraft=null,importSaving=false;
 function importShowPaste(){field('recipe-import-paste').hidden=false;field('recipe-import-review').hidden=true;window.scrollTo(0,0);}
 function resetRecipeImport(){
-    importDraft=null;field('import-step-review').replaceChildren();field('import-step-review')._stepSource=null;field('recipe-import-paste').reset();field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
+    importDraft=null;field('import-step-review').replaceChildren();field('import-step-review')._stepSource=null;field('recipe-import-paste').reset();field('import-whole-message').textContent='';field('import-whole-other').value='';field('import-whole-other-panel').hidden=true;field('import-whole-other-panel').open=false;field('import-whole-panel').open=false;field('import-review-summary').textContent='';field('import-review-rows').replaceChildren();field('import-message').textContent='';importShowPaste();
 }
 function setupRecipeImport(){
     const paste=field('recipe-import-paste'),review=field('recipe-import-review'),container=field('import-review-rows');
+    field('import-whole-split').addEventListener('click',applyWholeRecipePaste);
     field('recipe-import-open').addEventListener('click',()=>{
         if(importSaving)return;
-        if(!importDraft&&!field('import-title').value&&!field('import-ingredients').value&&!field('import-instructions').value&&!field('import-source').value)resetRecipeImport();
+        if(!importDraft&&!field('import-title').value&&!field('import-ingredients').value&&!field('import-instructions').value&&!field('import-source').value&&!field('import-whole-text').value)resetRecipeImport();
         showScreen('import-recipe');
     });
     const cancel=()=>{if(importSaving)return;if(confirm('Discard this unsaved recipe import?')){resetRecipeImport();showScreen('recipes');}};
@@ -679,6 +1107,8 @@ function setupRecipeImport(){
             container.replaceChildren();
             const items=sortItems(appItems);
             let lastSection='';const repeated=new Map();
+            const reviewStatuses=[];
+            const updateReviewSummary=()=>{const counts=reviewStatuses.reduce((acc,read)=>{const key=read();acc[key]=(acc[key]||0)+1;return acc;},{});field('import-review-summary').textContent=[counts.matched?counts.matched+' linked':'',counts.review?counts.review+' to review':'',counts.new?counts.new+' new':'',counts.skip?counts.skip+' skipped':''].filter(Boolean).join(' · ');};
             for(const [index,line] of importDraft.rows.entries()){
                 if(line.section&&line.section!==lastSection){const heading=document.createElement('h3');heading.className='import-section-heading';heading.textContent=line.section;container.append(heading);}
                 lastSection=line.section;
@@ -690,11 +1120,11 @@ function setupRecipeImport(){
                 rowSummary.append(rowText,badge);row.append(rowSummary);
                 const title=value=>value?value[0].toUpperCase()+value.slice(1):value;
                 headingText.textContent=title(line.alternatives.length>1?line.alternatives.join(' OR '):line.candidate);
-                const label=document.createElement('label');label.htmlFor='import-choice-'+index;label.textContent=line.alternatives.length>1?'Link first choice':'Inventory match';
+                const label=document.createElement('label');label.htmlFor='import-choice-'+index;label.textContent=line.alternatives.length>1?'Link '+line.alternatives[0]:'Inventory match';
                 const summary=document.createElement('span');summary.className='muted import-summary';summary.textContent=[line.quantity,line.preparation].filter(Boolean).join(' · ');rowText.append(summary);
                 const select=document.createElement('select');select.id=label.htmlFor;select.className='import-choice';
-                const addInventoryOptions=target=>{
-                    const suggested=suggestedImportItems(line,items),suggestedIds=new Set(suggested.map(item=>item.id));
+                const addInventoryOptions=(target,choiceIndex=0)=>{
+                    const suggested=importChoiceSuggestions(line,items,choiceIndex),suggestedIds=new Set(suggested.map(item=>item.id));
                     for(const [label,records] of [['Suggested matches — review',suggested],['Other inventory',items.filter(item=>!suggestedIds.has(item.id))]]){
                         if(!records.length)continue;
                         const optgroup=document.createElement('optgroup');optgroup.label=label;
@@ -711,9 +1141,18 @@ function setupRecipeImport(){
                 const newLabel=document.createElement('label');newLabel.textContent='New item name';newLabel.hidden=true;
                 const input=document.createElement('input');input.className='import-new-name';input.maxLength=200;input.value=line.alternatives[0]||line.candidate;input.disabled=true;newLabel.append(input);
                 const alternativeLabel=document.createElement('label');alternativeLabel.textContent='Optional alternative (choose one of the two)';
-                const alternative=document.createElement('select');alternative.className='import-alternative';alternative.add(new Option('No alternative',''));alternative.add(new Option('+ Create alternative item','new'));addInventoryOptions(alternative);alternativeLabel.append(alternative);
+                const alternative=document.createElement('select');alternative.className='import-alternative';alternative.add(new Option('No alternative',''));alternative.add(new Option('+ Create alternative item','new'));addInventoryOptions(alternative,1);alternativeLabel.append(alternative);
                 const alternativeNewLabel=document.createElement('label');alternativeNewLabel.textContent='New alternative name';alternativeNewLabel.hidden=true;
                 const alternativeNew=document.createElement('input');alternativeNew.className='import-alternative-new';alternativeNew.maxLength=200;alternativeNew.value=line.alternatives[1]||'';alternativeNew.disabled=true;alternativeNewLabel.append(alternativeNew);alternativeLabel.hidden=true;alternative.disabled=true;
+                const extras=line.alternatives.slice(2).map((name,i)=>{
+                    const wrap=document.createElement('div');wrap.className='import-extra-alternative';
+                    const label=document.createElement('label');label.textContent='Link '+name+' (optional)';
+                    const select=document.createElement('select');select.className='import-extra-choice';
+                    select.add(new Option('No alternative',''));select.add(new Option('+ Create alternative item','new'));addInventoryOptions(select,i+2);label.append(select);
+                    const newLabel=document.createElement('label');newLabel.textContent='New alternative name';
+                    const input=document.createElement('input');input.className='import-extra-new';input.maxLength=200;input.value=name;newLabel.append(input);
+                    wrap.append(label,newLabel);return {wrap,select,newLabel,input};
+                });
                 const details=document.createElement('details');details.className='compact-section import-original';
                 const detailSummary=document.createElement('summary');detailSummary.textContent='Original wording / edit';details.append(detailSummary);
                 const original=document.createElement('p');original.className='recipe-text';original.textContent=line.original;details.append(original);
@@ -727,15 +1166,20 @@ function setupRecipeImport(){
                     summary.textContent=[quantity.value,preparation.value].filter(Boolean).join(' · ');
                     headingText.textContent=title(displayName.value);
                     const val=select.value;
-                    badge.className='import-row-status '+(val.startsWith('item:')?'success-text':val==='skip'?'muted':'warning-text');
-                    badge.textContent=val==='skip'?'Skipped':val==='new'?'New item':val.startsWith('item:')?(line.alternatives.length>1?(alternative.value?'Two choices':'One choice linked'):'Matched'):(line.alternatives.length>1?'Choose one':'Review');
+                    const total=1+Number(!!alternative.value)+extras.filter(x=>x.select.value).length;
+                    const partial=line.alternatives.length>1&&total<line.alternatives.length;
+                    badge.className='import-row-status '+(val.startsWith('item:')&&!partial?'success-text':val==='skip'?'muted':'warning-text');
+                    badge.textContent=val==='skip'?'Skipped':val==='new'?'New item':val.startsWith('item:')?(line.alternatives.length>1?total+'/'+line.alternatives.length+' linked':'Matched'):(line.alternatives.length>1?'Review choices':'Review');
+                    updateReviewSummary();
                 };
+                reviewStatuses.push(()=>select.value==='skip'?'skip':select.value==='new'||alternative.value==='new'||extras.some(x=>x.select.value==='new')?'new':select.value.startsWith('item:')&&(line.alternatives.length<=1||1+Number(!!alternative.value)+extras.filter(x=>x.select.value).length===line.alternatives.length)?'matched':'review');
                 [displayName,quantity,preparation].forEach(el=>el.addEventListener('input',updateSummary));
                 const applySelection=()=>{
                     const create=select.value==='new',canAlt=select.value.startsWith('item:')||create;
                     newLabel.hidden=!create;input.disabled=!create;input.required=create;
                     alternativeLabel.hidden=!canAlt&&line.alternatives.length<2;alternative.disabled=!canAlt;if(!canAlt)alternative.value='';
                     const createAlt=canAlt&&alternative.value==='new';alternativeNewLabel.hidden=!createAlt;alternativeNew.disabled=!createAlt;alternativeNew.required=createAlt;
+                    for(const extra of extras){extra.select.disabled=!canAlt;if(!canAlt)extra.select.value='';const createExtra=canAlt&&extra.select.value==='new';extra.newLabel.hidden=!createExtra;extra.input.disabled=!createExtra;extra.input.required=createExtra;}
                     row.classList.toggle('import-skipped',select.value==='skip');updateSummary();
                 };
                 select.addEventListener('change',()=>{
@@ -749,15 +1193,18 @@ function setupRecipeImport(){
                     }
                 });
                 input.addEventListener('input',()=>{if(!line.alternatives.length&&select.value==='new')for(const other of same){if(other.select!==select&&other.select.value==='new')other.input.value=input.value;}});
-                alternative.addEventListener('change',applySelection);
+                alternative.addEventListener('change',applySelection);extras.forEach(extra=>extra.select.addEventListener('change',applySelection));
                 same.push({select,input,applySelection});repeated.set(key,same);
-                if(line.alternatives.length>1){alternativeLabel.textContent='Link second choice (optional)';alternativeLabel.append(alternative);row.append(label,select,newLabel,alternativeLabel,alternativeNewLabel,details);}
+                if(line.alternatives.length>1){alternativeLabel.textContent='Link '+line.alternatives[1]+' (optional)';alternativeLabel.append(alternative);row.append(label,select,newLabel,alternativeLabel,alternativeNewLabel,...extras.map(x=>x.wrap),details);}
                 else{details.append(alternativeLabel,alternativeNewLabel);row.append(label,select,newLabel,details);}
                 container.append(row);applySelection();
             }
             field('import-review-title').textContent=name+' · '+importDraft.rows.length+' ingredient lines';
             field('import-instructions-preview').textContent=importDraft.instructions||'No instructions pasted.';
-            renderInstructionReview(field('import-step-review'),importDraft.instructions);field('import-message').textContent='';paste.hidden=true;review.hidden=false;window.scrollTo(0,0);
+            renderInstructionReview(field('import-step-review'),importDraft.instructions);
+            const timerPanel=field('import-step-review').querySelector('.instruction-review');
+            if(timerPanel){timerPanel.open=false;const suggestions=parseInstructionSteps(importDraft.instructions).filter(row=>row.suggestion).length;timerPanel.querySelector('summary').textContent='Review cooking steps'+(suggestions?' · '+suggestions+' suggested timer'+(suggestions===1?'':'s'):'');}
+            field('import-message').textContent='';paste.hidden=true;review.hidden=false;window.scrollTo(0,0);
         }catch(e){alert(e.message);}
     });
     review.addEventListener('submit',async event=>{
@@ -766,11 +1213,18 @@ function setupRecipeImport(){
             const val=row.querySelector('.import-choice').value;
             const second=row.querySelector('.import-alternative').value;
             const fields={quantity:row.querySelector('.import-quantity').value.trim(),preparation:row.querySelector('.import-preparation').value.trim(),displayName:row.querySelector('.import-display-name').value.trim(),alternativeChoice:second==='new'?{type:'new',name:row.querySelector('.import-alternative-new').value}:second.startsWith('item:')?{type:'existing',id:second.slice(5)}:null};
+            fields.additionalAlternativeChoices=[...row.querySelectorAll('.import-extra-alternative')].flatMap(extra=>{const choice=extra.querySelector('.import-extra-choice').value;return choice==='new'?[{type:'new',name:extra.querySelector('.import-extra-new').value}]:choice.startsWith('item:')?[{type:'existing',id:choice.slice(5)}]:[];});
             return {...fields,...(val==='new'?{type:'new',name:row.querySelector('.import-new-name').value}:val.startsWith('item:')?{type:'existing',id:val.slice(5)}:{type:val==='skip'?'skip':'unlinked'})};
         });
         try{importDraft.instructionPlan=readInstructionReview(field('import-step-review'),importDraft.instructions);}catch(e){field('import-message').textContent=e.message;return;}
-        const count=choices.filter(x=>x.type==='new'||x.alternativeChoice?.type==='new').length;
-        if(!confirm('Save this recipe'+(count?' and create the selected inventory items as Not checked':'')+'? No shopping entries or stock amounts will change.'))return;
+        const count=choices.filter(x=>x.type==='new'||x.alternativeChoice?.type==='new'||x.additionalAlternativeChoices?.some(choice=>choice.type==='new')).length;
+        const partialAlternatives=importDraft.rows.some((line,i)=>{
+            const choice=choices[i];
+            if(line.alternatives.length<2||choice.type==='skip')return false;
+            const linked=(choice.type==='new'||choice.type==='existing'?1:0)+Number(!!choice.alternativeChoice)+(choice.additionalAlternativeChoices?.length||0);
+            return linked<line.alternatives.length;
+        });
+        if(!confirm('Save this recipe'+(count?' and create the selected inventory items as Not checked':'')+'? No shopping entries or stock amounts will change.'+(partialAlternatives?' Some alternatives are still unlinked. Their original wording stays in the recipe; Cooking Mode can select linked items only.':'')))return;
         importSaving=true;const controls=[...review.elements].filter(el=>!el.disabled);controls.forEach(el=>el.disabled=true);
         field('import-message').textContent='Saving…';
         let result;

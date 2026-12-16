@@ -1121,3 +1121,117 @@ body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header {padding:8px
 body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header h1 {font-size:18px;margin:0;}
 body:has(#kitchen-screen:not([hidden]) #kitchen-timers) .app-header p {display:none;}
 body:has(#kitchen-screen:not([hidden]) #kitchen-timers) #app-content {padding-top:14px;}
+
+/* Optional recipe-specific method, tucked inside each picked ingredient. */
+#recipe-editor-form .recipe-method {margin:4px 0 6px;}
+#recipe-editor-form .recipe-method > summary {font-size:15px;min-height:44px;padding:10px 0;color:var(--text-secondary);}
+#recipe-editor-form .recipe-method[open] > summary {color:var(--primary);}
+.recipe-method-fields {min-width:0;overflow-wrap:anywhere;}
+.recipe-method-fields .kitchen-time-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+.recipe-method-fields .kitchen-time-grid label {min-width:0;}
+.recipe-copy-method {display:flex;gap:8px;align-items:end;margin:0 0 12px;}
+.recipe-copy-method label {flex:1;min-width:0;margin:0;}
+.recipe-copy-method select {margin:0;}
+.recipe-copy-method button {flex:0 0 auto;min-height:48px;}
+.recipe-method-stage {padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:12px;}
+.recipe-method-fields .recipe-method-stages > summary {font-size:15px;}
+.timer-temperature {margin:4px 0;font-size:.9rem;}
+#kitchen-content .timer-options button {margin:3px 4px 3px 0;}
+#kitchen-content [data-edit-task-time] {margin-top:4px;}
+@media(max-width:360px){.recipe-method-fields .kitchen-time-grid{grid-template-columns:1fr;}.recipe-copy-method {flex-wrap:wrap;}}
+
+/* Smart schedule: suggestions remain secondary to the timer board. */
+#kitchen-banner-next:empty,[data-live-task-time]:empty,[data-schedule-task]:empty {display:none;}
+#kitchen-check-in {margin:12px 0;}
+#kitchen-check-in-text {font-weight:600;}
+#kitchen-estimate {margin:0 0 12px;}
+#kitchen-up-next {min-height:0;}
+
+.sr-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+
+/* Freshness is an optional layer, independent of inventory status. */
+.freshness-editor{margin:14px 0;}
+.freshness-editor .freshness-date-fields{border:1px solid var(--border);border-radius:8px;padding:12px;margin:10px 0;}
+.freshness-editor a,#leftover-screen a{color:var(--primary);text-decoration:underline;}
+.freshness-badge{font-size:.85rem;line-height:1.4;margin:4px 0;overflow-wrap:anywhere;}
+.freshness-card button{margin:4px 4px 0 0;min-height:44px;}
+.freshness-recipe-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);}
+.freshness-recipe-row p{margin:4px 0 0;}
+.freshness-recipe-row button{flex:0 0 auto;min-width:72px;}
+.freshness-recipe-suggestions{margin-top:16px;}
+.freshness-editor #edit-fresh-current:empty{display:none;}
+
+/* Shopping trip review: compact default, optional packing and date details. */
+.bag-estimate {font-size:1.15rem;font-weight:650;margin:0 0 8px;color:var(--primary);}
+#shopping-bag-summary {margin:0 0 18px;}
+#shopping-bag-options {margin:0 0 8px;}
+.shopping-item {gap:8px;}
+.shopping-item label {min-width:0;overflow-wrap:anywhere;}
+.shopping-row-actions {display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;max-width:55%;}
+.shopping-row-actions button {padding:8px 10px;min-height:44px;line-height:1.2;font-size:.84rem;}
+.shop-carry {display:block;font-size:.8rem;color:var(--text-secondary);font-weight:400;text-decoration:none;}
+.checkout-row {padding:14px 0;border-bottom:1px solid var(--border);}
+.checkout-row > strong {font-size:1.05rem;display:block;margin-bottom:8px;}
+.checkout-quantity-label {display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:.9rem;}
+.checkout-quantity-label input {width:100px;min-width:0;margin:0;}
+.checkout-extra {margin:8px 0 0;}
+#checkout-message:not(:empty) {color:var(--danger);margin:10px 0;}
+#checkout-items {margin-bottom:14px;}
+
+/* Direct, accessible purchase-quantity stepper. */
+.shop-quantity-stepper {display:inline-flex;align-items:center;gap:2px;flex-shrink:0;}
+.shopping-row-actions .shop-quantity-arrow,
+.shopping-row-actions .shop-quantity-value {min-width:44px;min-height:44px;padding:5px 8px;font-size:1rem;font-variant-numeric:tabular-nums;}
+.shopping-row-actions .shop-quantity-arrow {font-size:1.25rem;}
+.shopping-row-actions .shop-quantity-value {background:transparent;border-color:transparent;font-weight:650;}
+.shopping-row-actions {max-width:none;}
+@media(max-width:480px){
+    .shopping-item {display:grid;grid-template-columns:24px minmax(0,1fr);column-gap:12px;row-gap:2px;}
+    .shopping-item > input[type="checkbox"] {grid-column:1;}
+    .shopping-item > label {grid-column:2;min-width:0;}
+    .shopping-row-actions {grid-column:2;justify-content:space-between;gap:6px;max-width:none;}
+}
+
+/* Favorites and a recipe-only share/print preview. */
+.recipe-top {gap:8px;}
+.recipe-favorite {flex:0 0 44px;width:44px;min-height:44px;padding:4px;font-size:1.55rem;line-height:1;color:var(--text-secondary);background:transparent;border-color:transparent;}
+.recipe-favorite[aria-pressed="true"] {color:var(--warning);}
+.recipe-share-open {margin:0 0 12px;}
+.recipe-share-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+.recipe-share-actions .primary-button {width:auto;margin:0;min-height:44px;}
+#recipe-share-message:empty {display:none;}
+.recipe-share-document {border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:20px;margin:0 0 16px;overflow-wrap:anywhere;}
+.recipe-share-document h2 {font-size:clamp(1.45rem,4vw,2rem);margin-bottom:8px;}
+.recipe-share-document h3 {margin:22px 0 8px;}
+.recipe-share-document h4 {margin:14px 0 5px;}
+.recipe-share-document ul {padding-left:24px;margin:4px 0 12px;}
+.recipe-share-document .share-ingredient-list {padding-left:24px;list-style-type:"□  ";}
+.recipe-share-document li {margin-bottom:7px;padding-left:3px;}
+.share-ingredient-detail {font-size:.9rem;color:var(--text-secondary);white-space:pre-wrap;margin:2px 0;}
+.share-paragraph,.share-instructions {white-space:pre-wrap;line-height:1.65;}
+.share-servings {color:var(--text-secondary);}
+.share-source {margin:20px 0 0;overflow-wrap:anywhere;}
+.share-source a {color:var(--primary);text-decoration:underline;}
+#recipe-share-text {font-family:inherit;white-space:pre-wrap;}
+@media(max-width:480px){
+    .recipe-top {padding:12px;gap:5px;}
+    .recipe-quick-cook {min-width:60px;padding:10px 12px;}
+    .recipe-library-title {font-size:18px;}
+    .recipe-share-document {padding:16px;}
+}
+@media print{
+    body.recipe-share-view {background:#fff!important;color:#111!important;}
+    body.recipe-share-view .app-header,
+    body.recipe-share-view .bottom-nav,
+    body.recipe-share-view #kitchen-banner,
+    body.recipe-share-view .screen:not(#recipe-share-screen),
+    body.recipe-share-view #recipe-share-screen > :not(#recipe-share-preview) {display:none!important;}
+    body.recipe-share-view #app-content {max-width:none;width:auto;margin:0;padding:0;}
+    body.recipe-share-view #recipe-share-preview {background:white!important;color:#111!important;box-shadow:none;border:0;border-radius:0;margin:0;padding:0;font-size:11pt;}
+    body.recipe-share-view #recipe-share-preview * {color:#111!important;background:transparent!important;}
+    body.recipe-share-view #recipe-share-preview h2,
+    body.recipe-share-view #recipe-share-preview h3,
+    body.recipe-share-view #recipe-share-preview h4 {break-after:avoid;}
+    body.recipe-share-view #recipe-share-preview li {break-inside:avoid;}
+    body.recipe-share-view #recipe-share-preview h2 {font-size:20pt;}
+}
