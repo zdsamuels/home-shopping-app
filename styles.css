@@ -1346,3 +1346,16 @@ body.barcode-live{overflow:hidden}
 @media (prefers-reduced-motion:no-preference) {
     .primary-button,.secondary-button,.dashboard-card,.bottom-nav button,.status-button,.shopping-item,.appearance-option > span,.header-settings { transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
 }
+
+/* Stock setup and read-only shopping share. */
+.quantity-controls .quantity-value {background:transparent;border-color:transparent;font-variant-numeric:tabular-nums;font-weight:650;max-width:100%;overflow-wrap:anywhere;}
+#shopping-share-open {margin-top:8px;}
+.shopping-share-row,.share-aisle-option {display:flex;align-items:center;gap:12px;min-height:48px;margin:0;padding:8px 0;cursor:pointer;}
+.shopping-share-row {border-bottom:1px solid var(--border);font-weight:600;}
+.shopping-share-row input[type="checkbox"],.share-aisle-option input[type="checkbox"] {flex:0 0 24px;width:24px;height:24px;margin:0;accent-color:var(--primary);}
+.shopping-share-row span {min-width:0;overflow-wrap:anywhere;}
+.share-aisle-option {margin:12px 0;}
+.share-shopping-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.share-shopping-actions > button {flex:1;min-height:44px;}
+.share-shopping-actions > button[hidden] {display:none;}
+#shopping-share-preview {resize:vertical;}

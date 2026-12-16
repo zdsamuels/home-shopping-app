@@ -19,11 +19,25 @@ function quantityInfo(item) {
 }
 function renderQuantity(item) {
     const q = quantityInfo(item);
-    if (!q) return '';
-    return `<div class="quantity-controls"><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="-1" aria-label="Decrease ${escapeHTML(item.name)} quantity" ${q.count === 0 ? 'disabled' : ''}>−</button><span>${escapeHTML(q.count)} ${escapeHTML(q.unit || 'units')}${q.kind === 'spare' ? ' spare' : ''}</span><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="1" aria-label="Increase ${escapeHTML(item.name)} quantity">+</button></div>`;
+    const unit=item.quantityTracking?.unit||"";
+    const spare=item.quantityTracking?.kind==="spare";
+    const label=q?String(q.count)+(unit?" "+unit:"")+(spare?" spare":""):spare?"Set spare count":"Set count";
+    const suffix=spare?" spare quantity":" quantity";
+    const name=escapeHTML(item.name);
+    return `<div class="quantity-controls"><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="-1" aria-label="Decrease ${name}${suffix}" ${!q||q.count===0?'disabled':''}>−</button><button type="button" class="secondary-button quantity-value" data-action="quantity-set" data-id="${escapeHTML(item.id)}" aria-label="${name}${suffix}: ${q?escapeHTML(label):'not counted'}. Enter an exact amount.">${escapeHTML(label)}</button><button type="button" class="secondary-button" data-action="quantity-adjust" data-id="${escapeHTML(item.id)}" data-delta="1" aria-label="Increase ${name}${suffix}">+</button></div>`;
 }
 async function adjustItemQuantity(id, delta) {
     return changeTrackedQuantity(id,delta);
+}
+async function setItemQuantity(id) {
+    const item=await getRecord("items",id);
+    if(!item||item.trackInventory===false)return;
+    const q=quantityInfo(item);
+    const value=prompt("Enter "+(item.quantityTracking?.kind==="spare"?"spare / unopened":"total on hand")+" quantity for "+item.name+(item.quantityTracking?.unit?" ("+item.quantityTracking.unit+")":"")+".",q?String(q.count):"");
+    if(value===null||!String(value).trim())return;
+    const count=Number(value);
+    if(!Number.isFinite(count)||count<0){alert("Enter a number of zero or more.");return;}
+    return changeTrackedQuantity(id,0,count);
 }
 const COOKING_PRESETS=['Bake','Broil','Roast','Microwave','Pan sear','Sauté','Boil','Simmer','Steam','Grill','Air fry','Slow cook','Pressure cook','Blend','Mix','Toast','No cooking required'];
 function cookingPresetHTML(method=''){

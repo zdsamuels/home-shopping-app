@@ -419,6 +419,7 @@ async function refreshApp() {
     renderHome();
     renderInventory();
     renderShoppingList();
+    if(activeScreen==="shopping-share")renderShoppingShare();
     renderItems();
     renderRecipes();
     renderAisleChoices();
@@ -459,7 +460,7 @@ function showScreen(name) {
     document.querySelectorAll(".bottom-nav button")
         .forEach(button => {
 
-            if (button.dataset.screen === name) {
+            if (button.dataset.screen === (name==="shopping-share"?"shopping":name)) {
 
                 button.setAttribute(
                     "aria-current",
@@ -1489,6 +1490,8 @@ function aisleSortValue(aisle) {
 function renderShoppingList() {
 
     renderBagEstimate();
+    const shareButton=document.getElementById("shopping-share-open");
+    if(shareButton)shareButton.disabled=!appShoppingList.some(entry=>itemFor(entry.itemId));
 
     const container =
         document.getElementById("shopping-list");
@@ -1778,6 +1781,86 @@ function setupShoppingTrip(){
     });
 }
 
+
+// Sharing is a read-only view of selected shopping entries, never checkout.
+let shoppingShareSelection=new Set(),shoppingShareStoreKey="";
+function shareStoreLabel(store){
+    return [store?.name,store?.location,[store?.city,store?.state,store?.zip].filter(Boolean).join(" ")].filter(Boolean).join(" — ");
+}
+function shareStoreKey(store){return store?.id?JSON.stringify([store.id,shareStoreLabel(store)]):"";}
+function shoppingShareRows(entries,items){
+    const byId=new Map(items.map(item=>[item.id,item]));
+    return entries.map(entry=>({entry,item:byId.get(entry.itemId)})).filter(row=>row.item).sort((a,b)=>a.item.name.localeCompare(b.item.name,undefined,{sensitivity:"base",numeric:true}));
+}
+function shoppingShareText(rows,selected,store=null){
+    const chosen=rows.filter(({entry})=>selected.has(entry.id));
+    if(!chosen.length)return "";
+    const storeLabel=shareStoreLabel(store);
+    const header=storeLabel?"Shopping list — "+storeLabel:"Shopping list";
+    return [header,...chosen.map(({entry,item})=>{
+        const aisles=store?.id&&Array.isArray(item.storeLocations?.[store.id])?item.storeLocations[store.id]:[];
+        const locations=[...new Set(aisles.filter(a=>typeof a==="string"&&a.trim()&&aisleKey(a)!=="unassigned").map(a=>a.trim()))];
+        const aisleText=locations.map(a=>/^\d+[a-z]?$/i.test(a)?"Aisle "+a:a).join(", ");
+        return "• "+shoppingQuantity(entry)+" × "+item.name+(aisleText?" — "+aisleText:"");
+    })].join("\n");
+}
+function updateShoppingSharePreview(){
+    const get=id=>document.getElementById(id);
+    const rows=shoppingShareRows(appShoppingList,appItems);
+    // If the active store changes, require a fresh, explicit opt-in.
+    const key=shareStoreKey(appStore),aisles=get("shopping-share-aisles");
+    if(key!==shoppingShareStoreKey){aisles.checked=false;shoppingShareStoreKey=key;}
+    aisles.disabled=!key;
+    get("shopping-share-store").textContent=key?"Include aisles for "+shareStoreLabel(appStore):"No store selected";
+    const message=shoppingShareText(rows,shoppingShareSelection,aisles.checked&&!aisles.disabled?appStore:null);
+    const selectedCount=rows.filter(({entry})=>shoppingShareSelection.has(entry.id)).length;
+    get("shopping-share-count").textContent=selectedCount+" selected";
+    get("shopping-share-preview").value=message;
+    get("shopping-share-send").disabled=!message;
+    get("shopping-share-copy").disabled=!message;
+    get("shopping-share-message").textContent="";
+    return message;
+}
+function renderShoppingShare(){
+    const rows=shoppingShareRows(appShoppingList,appItems);
+    const live=new Set(rows.map(({entry})=>entry.id));
+    shoppingShareSelection=new Set([...shoppingShareSelection].filter(id=>live.has(id)));
+    const list=document.getElementById("shopping-share-items");
+    list.innerHTML=rows.length?rows.map(({entry,item})=>`<label class="shopping-share-row"><input type="checkbox" data-share-entry="${escapeHTML(entry.id)}" ${shoppingShareSelection.has(entry.id)?"checked":""}><span>${escapeHTML(item.name)} <span class="muted">× ${escapeHTML(shoppingQuantity(entry))}${entry.checked?" · Collected":""}</span></span></label>`).join(""):`<p class="empty-state">No shopping items to share.</p>`;
+    document.getElementById("shopping-share-send").hidden=typeof navigator.share!=="function";
+    updateShoppingSharePreview();
+}
+function openShoppingShare(){
+    shoppingShareSelection=new Set();
+    shoppingShareStoreKey=shareStoreKey(appStore);
+    document.getElementById("shopping-share-aisles").checked=false;
+    renderShoppingShare();
+    showScreen("shopping-share");
+}
+function setupShoppingShare(){
+    const get=id=>document.getElementById(id);
+    get("shopping-share-open").addEventListener("click",openShoppingShare);
+    get("shopping-share-items").addEventListener("change",event=>{
+        const input=event.target;
+        if(!input.matches("input[data-share-entry]"))return;
+        if(input.checked)shoppingShareSelection.add(input.dataset.shareEntry);
+        else shoppingShareSelection.delete(input.dataset.shareEntry);
+        updateShoppingSharePreview();
+    });
+    get("shopping-share-aisles").addEventListener("change",updateShoppingSharePreview);
+    get("shopping-share-send").addEventListener("click",async()=>{
+        const message=updateShoppingSharePreview();
+        if(!message||typeof navigator.share!=="function")return;
+        try{await navigator.share({title:"Shopping list",text:message});}
+        catch(e){if(e.name!=="AbortError")get("shopping-share-message").textContent="Sharing unavailable. Use Copy text instead.";}
+    });
+    get("shopping-share-copy").addEventListener("click",async()=>{
+        const message=updateShoppingSharePreview();
+        if(!message)return;
+        try{if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(message);get("shopping-share-message").textContent="Copied shopping items.";}
+        catch(e){const preview=get("shopping-share-preview");preview.focus();preview.select();get("shopping-share-message").textContent="Select and copy the message using your device's copy command.";}
+    });
+}
 
 // ========================================
 // MASTER ITEM DIRECTORY
@@ -2628,6 +2711,11 @@ async function handleEditItem(event) {
 }
 
 
+function quickAddStockStatus(destination,choice,prior) {
+    if(["good","low","out","unknown"].includes(choice))return choice;
+    return destination==="inventory"?"good":prior?.status||"unknown";
+}
+
 async function handleQuickAdd(event) {
 
     event.preventDefault();
@@ -2668,6 +2756,9 @@ async function handleQuickAdd(event) {
         }catch(e){document.getElementById("add-barcode-panel").open=true;alert(e.message);return;}
     }
     const priorInventory=existing?await getItemInventory(existing.id):null;
+    const stockChoice=document.getElementById("add-stock-status")?.value||"default";
+    const stockExplicit=["good","low","out","unknown"].includes(stockChoice);
+    const stockStatus=quickAddStockStatus(destination,stockChoice,priorInventory);
     let fresh;
     try{fresh=freshnessFormPatch(freshnessFormValues("add"),{item:existing||{},inventory:priorInventory||{},quick:true,includeDates:destination==="inventory"});}
     catch(e){document.getElementById("add-freshness").open=true;alert(e.message);return;}
@@ -2680,7 +2771,7 @@ async function handleQuickAdd(event) {
     }
     const bagSize=document.getElementById("add-bag-size").value;
     if(BAG_SIZES.includes(bagSize)&&bagSize!=="auto")extraPatch.shoppingBagSize=bagSize;
-    if (extras.quantityTracking.count !== null || extras.quantityTracking.unit) extraPatch.quantityTracking = extras.quantityTracking;
+    if (extras.quantityTracking.count !== null || extras.quantityTracking.unit || !existing&&extras.quantityTracking.kind==="spare") extraPatch.quantityTracking = extras.quantityTracking;
     if (extras.cookingMethods.length) extraPatch.cookingMethods = extras.cookingMethods;
     if (existing && Object.keys(extraPatch).length && !confirm('This item already exists. Update its entered quantity, freshness guidance, shopping options, barcode links or cooking information?')) return;
 
@@ -2772,15 +2863,21 @@ async function handleQuickAdd(event) {
 
         await addToShoppingList(item.id);
 
-    } else if (destination === "inventory") {
+    }
+
+    if (destination === "inventory") {
 
         const current=await getItemInventory(item.id);
         // Adding stock to an Out item starts a new date record; otherwise retain the oldest known dates.
-        const reset=priorInventory?.status==="out"?{receivedDate:"",purchaseDate:"",openedDate:"",expirationDate:"",source:"",freshnessNeedsReview:false}:{};
-        const mixed=priorInventory?.status!=="out"&&!!priorInventory&&(freshnessTracked(item,priorInventory)||Object.keys(fresh.inventoryPatch).length>0);
+        const addingStock=stockStatus==="good"||stockStatus==="low";
+        const reset=addingStock&&priorInventory?.status==="out"?{receivedDate:"",purchaseDate:"",openedDate:"",expirationDate:"",source:"",freshnessNeedsReview:false}:{};
+        const mixed=addingStock&&priorInventory?.status!=="out"&&!!priorInventory&&(freshnessTracked(item,priorInventory)||Object.keys(fresh.inventoryPatch).length>0);
         const dates=mixed?oldestStockPatch(fresh.inventoryPatch,priorInventory):fresh.inventoryPatch;
-        await saveRecord("inventory",{...current,id:current?.id||item.id,itemId:item.id,status:"good",lastChecked:new Date().toISOString(),...reset,...dates,...(mixed?{freshnessNeedsReview:true}:{})});
+        await saveRecord("inventory",{...current,id:current?.id||item.id,itemId:item.id,status:stockStatus,lastChecked:new Date().toISOString(),...reset,...dates,...(mixed?{freshnessNeedsReview:true}:{})});
 
+    } else if(stockExplicit) {
+        const current=await getItemInventory(item.id);
+        await saveRecord("inventory",{...current,id:current?.id||item.id,itemId:item.id,status:stockStatus,lastChecked:new Date().toISOString()});
     }
 
     event.target.reset();
@@ -3089,6 +3186,9 @@ case "delete-item": {
                     case "quantity-adjust":
                         await adjustItemQuantity(id, Number(button.dataset.delta));
                         break;
+                    case "quantity-set":
+                        await setItemQuantity(id);
+                        break;
                     case "cancel-item-edit":
                         showScreen(editReturnScreen);
                         break;
@@ -3172,6 +3272,7 @@ async function initializeApp() {
         setupActions();
         setupAisleDirectory();
         setupShoppingTrip();
+        setupShoppingShare();
         setupCategoryControls();
         setupCategoryManager();
 

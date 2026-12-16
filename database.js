@@ -319,8 +319,9 @@ function linkProductBarcode(id,raw){
 }
 
 // Atomic quantity buttons: concurrent taps read the latest committed count.
-function changeTrackedQuantity(id,delta){
-    if(![1,-1].includes(delta))return Promise.resolve(null);
+function changeTrackedQuantity(id,delta,exactCount=null){
+    const exact=delta===0&&typeof exactCount==="number"&&Number.isFinite(exactCount)&&exactCount>=0;
+    if(!exact&&![1,-1].includes(delta))return Promise.resolve(null);
     return new Promise((resolve,reject)=>{
         const tx=db.transaction(["items","inventory"],"readwrite");
         const items=tx.objectStore("items"),inventory=tx.objectStore("inventory");
@@ -328,11 +329,14 @@ function changeTrackedQuantity(id,delta){
         const request=items.get(id);
         request.onsuccess=()=>{
             const item=request.result,q=item?.quantityTracking;
-            if(!q||typeof q.count!=="number"||!Number.isFinite(q.count)||q.count<0)return;
-            const count=Math.max(0,Math.round((q.count+delta)*1e8)/1e8);
-            if(count===q.count)return;
+            if(!item||item.trackInventory===false)return;
+            const known=!!q&&typeof q.count==="number"&&Number.isFinite(q.count)&&q.count>=0;
+            if(!known&&!exact&&delta<0)return;
+            const changedCount=known?q.count+delta:1;
+            const count=exact?exactCount:Math.max(0,Math.round(changedCount*1e8)/1e8);
+            if(!Number.isFinite(count)||known&&count===q.count)return;
             const stamp=new Date().toISOString();
-            result={...item,quantityTracking:{...q,count},updatedAt:stamp};
+            result={...item,quantityTracking:{...q,kind:q?.kind==="spare"?"spare":"total",count},updatedAt:stamp};
             items.put(result);
             if(hasZeroTotal(result)){
                 const stock=inventory.getAll();
